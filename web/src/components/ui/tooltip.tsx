@@ -24,7 +24,7 @@ export const IconButton = (props: Omit<ButtonProps, "children" | "aria-label" | 
     text={props.label}
     side={props.side}
     trigger={(part) => (
-      <Button {...part} variant={props.variant ?? "ghost"} size={props.small ? "icon-small" : "icon"} disabled={props.disabled} onClick={props.onClick} aria-label={props.label} class={props.class}>
+      <Button {...part} variant={props.variant ?? "ghost"} size={props.small ? "icon-small" : "icon"} disabled={props.disabled} onClick={props.onClick} aria-label={props.label} aria-pressed={props["aria-pressed"]} class={props.class}>
         <Icon of={props.icon} fill={props.fill} />
       </Button>
     )}

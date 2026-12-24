@@ -24,7 +24,7 @@ export const Marks = () => {
         <For each={[64, 56, 40, 32, 24, 16] as const}>{(size) => <Mark size={size} />}</For>
       </div>
       <div data-name="changing" class="mt-24 flex flex-wrap items-center gap-12">
-        <Mark size={64} progress={progress()} {...(state() === "rest" ? {} : { state: state() as "wait", word: w[state()] })} />
+        <Mark size={64} progress={progress()} state={state() as "wait"} word={w[state()]} />
         <For each={states}>{(one) => <Button size="small" aria-pressed={state() === one ? "true" : "false"} onClick={() => void setState(one)}>{w[one]}</Button>}</For>
         <Button size="small" onClick={() => void setProgress((p) => (p < 0.9 ? p + 0.2 : 0.1))}>+ 20 %</Button>
       </div>

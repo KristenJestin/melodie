@@ -6,6 +6,8 @@ export const test = base.extend<{ page: Page }>({
     const wrong: string[] = []
     page.on("pageerror", (error) => wrong.push(String(error)))
     page.on("console", (message) => {
+      // The cover that is missing, on purpose.
+      if (message.location().url.endsWith("/covers/missing.jpg")) return
       if (message.type() === "error" || /Content Security Policy/.test(message.text())) wrong.push(message.text())
     })
     await page.goto("/components.html")
