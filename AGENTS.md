@@ -220,8 +220,8 @@ Nobody edits a version: `Cargo.toml` stays at `0.0.0` and the version comes from
   `chore(repo): release` (a `chore` needs no `Closes #n`). `release.yml` runs on `main`:
   semantic-release reads the Angular subjects the merge brings and tags `vX.Y.Z` with its notes
   (`feat` moves the minor, `fix` and `perf` the patch, a breaking change the major: a
-  `BREAKING CHANGE:` footer in the squash body is what moves it, a `!` in the subject is not read and
-  hides the commit from the release).
+  `BREAKING CHANGE:` footer in the squash body is what moves it, a `!` in the subject is not read, and
+  the check refuses it).
   `v0.0.0` was pushed by hand once, on the base commit, so that semantic-release had a tag to
   start from: the run's token cannot create a ref on a commit that holds workflow files. A
   release now follows from the last tag.
