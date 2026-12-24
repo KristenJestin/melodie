@@ -4,12 +4,12 @@
 mod common;
 
 use std::collections::HashSet;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use axum::Json;
 use axum::body::{Body, Bytes};
 use axum::http::{Request, StatusCode};
-use axum::routing::get;
+use axum::routing::{get, head};
 use common::{DOOR, Invented, ask, from, server};
 use melodie_server::access::{Account, Role};
 use melodie_server::http::LARGEST_REQUEST;
@@ -74,6 +74,14 @@ async fn panicking() {
     panic!("an invented cause")
 }
 
+#[utoipa::path(get, path = "/v1/open", security(()), responses((status = 200)))]
+async fn open() {}
+
+/// Behind a HEAD that nothing describes.
+async fn hidden() -> StatusCode {
+    StatusCode::IM_A_TEAPOT
+}
+
 fn part() -> Part {
     Part {
         routes: OpenApiRouter::new()
@@ -88,6 +96,8 @@ fn part() -> Part {
             .routes(routes!(anyone))
             .routes(routes!(size))
             .routes(routes!(json))
+            .route("/v1/open", head(hidden))
+            .routes(routes!(open))
             .routes(routes!(failing))
             .routes(routes!(panicking)),
         migrations: vec![],
@@ -117,6 +127,15 @@ async fn a_route_that_does_not_say_who_may_call_it_is_refused_to_everybody() {
                 .is_problem(401, "unauthorized");
         }
     }
+}
+
+/// A HEAD is answered by the GET of its address, whose rule it follows: a handler of its own, which could
+/// go unnoticed, never runs.
+#[tokio::test]
+async fn a_forgotten_head_beside_an_open_get_is_never_run() {
+    let server = server(part(), Arc::new(Invented));
+    let answer = ask(&server, from(None, "HEAD", "/v1/open")).await;
+    assert_eq!((answer.status, answer.body.as_str()), (StatusCode::OK, ""));
 }
 
 #[tokio::test]
@@ -244,12 +263,38 @@ async fn a_request_that_cannot_be_read_is_invalid() {
 }
 
 #[tokio::test]
-async fn a_failure_is_internal_and_does_not_say_its_cause() {
+async fn a_failure_is_internal_and_its_cause_is_in_the_log_only() {
+    let log = Log::default();
+    let kept = log.clone();
+    let lines = tracing_subscriber::fmt()
+        .with_writer(move || kept.clone())
+        .finish();
+    let _here = tracing::subscriber::set_default(lines);
     let server = server(part(), Arc::new(Invented));
     for route in ["/v1/failing", "/v1/panicking"] {
         let answer = ask(&server, from(None, "GET", route)).await;
         answer.is_problem(500, "internal");
         assert!(!answer.body.contains("invented"), "{}", answer.body);
+        let said = String::from_utf8(std::mem::take(&mut *log.0.lock().unwrap())).unwrap();
+        assert!(
+            said.contains("an invented cause"),
+            "{route}, in the log: {said}"
+        );
+    }
+}
+
+/// The log of one test.
+#[derive(Clone, Default)]
+struct Log(Arc<Mutex<Vec<u8>>>);
+
+impl std::io::Write for Log {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
     }
 }
 

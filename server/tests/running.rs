@@ -137,7 +137,18 @@ fn a_wrong_or_missing_variable_stops_the_start_and_is_named_without_its_value() 
             "MELODIE_DATABASE_URL",
             Some("postgres://melodie@database.test/melodie?password=invented"),
         ),
+        (
+            "MELODIE_DATABASE_URL",
+            Some("postgres://melodie@database.test/melodie?ssl_mode=invented"),
+        ),
+        // What PostgreSQL programs read would silently win over the address, or give a password.
+        ("PGHOSTADDR", Some("invented")),
+        ("PGPASSWORD", Some("invented")),
         ("MELODIE_DATABASE_PASSWORD_FILE", Some("/invented/file")),
+        (
+            "OTEL_EXPORTER_OTLP_ENDPOINT",
+            Some("http://{invented}:4318"),
+        ),
         ("MELODIE_DATABASE_PASSWORD_FILE", Some(empty)),
         ("MELODIE_LISTEN", Some("invented:80")),
         ("MELODIE_LOG", Some("invented")),
