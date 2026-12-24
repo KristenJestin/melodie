@@ -79,7 +79,7 @@ impl Waves {
             None => false,
             // nothing was done: the tracks keep their tries
             Some(Fetch::Locked) => true,
-            Some(Fetch::Done | Fetch::Failed | Fetch::Stopped) => {
+            Some(Fetch::Done | Fetch::Failed | Fetch::NotStarted(_) | Fetch::Stopped) => {
                 for id in round.missing {
                     *self.tries.entry(id).or_default() += 1;
                 }
@@ -473,7 +473,10 @@ mod tests {
         let broken = program(dir.path(), "exit 3");
         assert_eq!(fetch(&broken, &wanted, FETCH_LIMIT), Fetch::Failed);
         let missing = dir.path().join("nothing-here");
-        assert_eq!(fetch(&missing, &wanted, FETCH_LIMIT), Fetch::Failed);
+        assert!(matches!(
+            fetch(&missing, &wanted, FETCH_LIMIT),
+            Fetch::NotStarted(_)
+        ));
     }
 
     /// Issue #106: a `waveform-fetch` that never ends (an unreachable server, a stuck lock) kept

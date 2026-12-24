@@ -61,15 +61,17 @@ impl Use {
 }
 
 /// How one `cover-fetch` ended.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Fetch {
     /// It ran: whatever it could download is on disk.
     Done,
     /// Another one held the lock: nothing was done.
     Locked,
-    /// It could not start, or it ended with an error: what it got is on disk, the rest counts
-    /// as a try.
+    /// It ended with an error: what it got is on disk, the rest counts as a try.
     Failed,
+    /// It could not start: the system's error, which names neither the program nor what it was
+    /// given. It counts as a try, like [`Fetch::Failed`].
+    NotStarted(String),
     /// It ran past [`ROUND_LIMIT`] and was stopped: something held it (the keyring, the network),
     /// not the covers.
     Stopped,
@@ -245,8 +247,9 @@ pub fn run(program: &Path, command: &str, lines: &[String], limit: Duration) -> 
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .spawn();
-    let Ok(mut child) = child else {
-        return Fetch::Failed;
+    let mut child = match child {
+        Ok(child) => child,
+        Err(e) => return Fetch::NotStarted(e.to_string()),
     };
     if let Some(mut stdin) = child.stdin.take() {
         let _ = stdin.write_all(lines.join("\n").as_bytes());
@@ -465,7 +468,7 @@ impl Queue {
             // nothing was done: the covers keep their tries
             Some(Fetch::Locked) => return Some(LOCK_WAIT),
             Some(Fetch::Stopped) => return Some(STALLED_WAIT),
-            Some(Fetch::Done | Fetch::Failed) => {
+            Some(Fetch::Done | Fetch::Failed | Fetch::NotStarted(_)) => {
                 for w in &round.missing {
                     let tries = self.tries.entry(w.clone()).or_default();
                     *tries += 1;
@@ -618,8 +621,17 @@ mod tests {
         assert_eq!(fetch(&locked, &wants, ROUND_LIMIT), Fetch::Locked);
         let broken = program(dir.path(), "exit 3");
         assert_eq!(fetch(&broken, &wants, ROUND_LIMIT), Fetch::Failed);
+    }
+
+    /// Issue #249: the error was dropped, and a failed test could not say why.
+    #[test]
+    fn a_start_that_fails_says_why() {
+        let dir = tempfile::tempdir().unwrap();
         let missing = dir.path().join("nothing-here");
-        assert_eq!(fetch(&missing, &wants, ROUND_LIMIT), Fetch::Failed);
+        assert_eq!(
+            fetch(&missing, &ids(&["a"]), ROUND_LIMIT),
+            Fetch::NotStarted("No such file or directory (os error 2)".into())
+        );
     }
 
     /// Issue #84: a `cover-fetch` that never ends (a keyring prompt nobody answers, a stalled
