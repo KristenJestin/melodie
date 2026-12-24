@@ -596,6 +596,8 @@ bitrate), never its title, and never the plays, likes or playlists of another ac
 
 ## Running it
 
+How to install it is in [server-install.md](server-install.md).
+
 - One image: the server, its web pages, ffmpeg. It runs as an ordinary user. `/music` is read only; `/cache`
   can be deleted at any time.
 - **Everything that cannot be computed again is in PostgreSQL**, images added by a person included, so one
@@ -618,7 +620,7 @@ bitrate), never its title, and never the plays, likes or playlists of another ac
 |---|---|---|
 | `MELODIE_DATABASE_URL` | the PostgreSQL database, `postgres://user@host/name`. Its parameters are `host`, `port`, `user`, `dbname` and `sslmode`, any other is refused, a password too. The connection is never encrypted: the database is on the same machine or a network of its own | the server does not start |
 | `MELODIE_DATABASE_PASSWORD_FILE` | the file that holds the password of the database | no password is given |
-| `MELODIE_LISTEN` | the address and the port to listen on, in plain HTTP, behind the reverse proxy | `127.0.0.1:8080` |
+| `MELODIE_LISTEN` | the address and the port to listen on, in plain HTTP, behind the reverse proxy | `127.0.0.1:8080`; in the image, `0.0.0.0:8080` |
 | `MELODIE_LOG` | `error`, `warn`, `info`, `debug` or `trace`, for the server's own lines; its libraries stay at `warn` | `info` |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | the `http://` address of an OpenTelemetry collector (OTLP over HTTP, without TLS) | no trace leaves the server |
 

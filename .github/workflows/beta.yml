@@ -7,6 +7,9 @@
 # semantic-release reads the `v*` tags but looks only for the last release of `main` or of a stable
 # line, and a pre-release is never one; a pre-release is never the latest release either. Nothing here
 # writes a commit, and the only secret is the GITHUB_TOKEN of the run.
+#
+# The image of the server comes last, with the same version: when it fails, the run is red and the beta of
+# the desktop is already out.
 
 name: beta
 
@@ -27,6 +30,8 @@ permissions:
 jobs:
   beta:
     runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.build.outputs.version }}
     steps:
       - uses: actions/checkout@v4
         timeout-minutes: 5
@@ -69,3 +74,14 @@ jobs:
             fi
           done
           gh release create "v$VERSION" "$RUNNER_TEMP"/dist/melodie-*.tar.gz "$RUNNER_TEMP"/dist/melodie-*.tar.gz.sha256 --prerelease --latest=false --target "$GITHUB_SHA" --title "v$VERSION" --notes-file "$RUNNER_TEMP/notes.md"
+
+  image:
+    needs: beta
+    permissions:
+      contents: read
+      packages: write
+    uses: ./.github/workflows/image.yml
+    with:
+      version: ${{ needs.beta.outputs.version }}
+      publish: true
+      moving: beta

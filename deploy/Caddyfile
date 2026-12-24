@@ -1,0 +1,16 @@
+# The optional proxy of compose.yml. No public authority signs a name of a private network: Caddy makes an
+# authority of its own, which each device has to trust (docs/server-install.md).
+{
+	auto_https disable_redirects
+	skip_install_trust
+}
+
+{$MELODIE_HOST} {
+	tls internal
+	reverse_proxy server:8080
+}
+
+{$LOGIN_HOST} {
+	tls internal
+	reverse_proxy rauthy:8080
+}
