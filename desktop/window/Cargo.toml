@@ -19,7 +19,7 @@ futures = "0.3"
 gpui-kit = "=0.7.3"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif"] }
 libc = "0.2"
-melodie-core = { path = "../melodie-core" }
+melodie-core = { path = "../../core" }
 notify = "8"
 rusqlite = "0.37"
 serde = { version = "1", features = ["derive"] }
@@ -30,5 +30,5 @@ toml = "0.8"
 # The window's own tests: a window without a screen (`TestAppContext`) to click in.
 gpui-kit = { version = "=0.7.3", features = ["test-support"] }
 # The fake local server, to make a first copy that is cut off.
-melodie-core = { path = "../melodie-core", features = ["fake"] }
+melodie-core = { path = "../../core", features = ["fake"] }
 tempfile = "3"
