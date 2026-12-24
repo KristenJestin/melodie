@@ -4265,24 +4265,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "490cc448043f947bae3cbee9c203358d62dbee0db12107a74be5c30ccfd09771"
 
 [[package]]
-name = "melodie"
-version = "0.0.0"
-dependencies = [
- "anyhow",
- "clap",
- "getrandom 0.3.4",
- "libc",
- "libmpv2",
- "libmpv2-sys",
- "melodie-core",
- "rpassword",
- "rusqlite",
- "serde_json",
- "tempfile",
- "zbus",
-]
-
-[[package]]
 name = "melodie-core"
 version = "0.0.0"
 dependencies = [
@@ -4314,6 +4296,24 @@ dependencies = [
  "serde_json",
  "tempfile",
  "toml 0.8.23",
+]
+
+[[package]]
+name = "melodie-desktop-player"
+version = "0.0.0"
+dependencies = [
+ "anyhow",
+ "clap",
+ "getrandom 0.3.4",
+ "libc",
+ "libmpv2",
+ "libmpv2-sys",
+ "melodie-core",
+ "rpassword",
+ "rusqlite",
+ "serde_json",
+ "tempfile",
+ "zbus",
 ]
 
 [[package]]

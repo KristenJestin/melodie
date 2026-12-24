@@ -126,14 +126,14 @@ cargo build            # libmpv (libmpv-dev, mpv) is needed to build and to play
 cargo test
 ```
 
-A Cargo workspace under `crates/`:
+A Cargo workspace, one folder per part of the product:
 
-- `melodie-core`: what every Mélodie program shares: Subsonic client, local copy, synchronisation,
+- `core/` (`melodie-core`): what every Mélodie program shares: Subsonic client, local copy, synchronisation,
   search, mixes, playlists, likes, covers, the keyring store, the socket protocol and the saved
   preferences. Its `fake` feature exposes the fake local server the tests talk to.
-- `melodie`: the program: command line, daemon (libmpv), MPRIS, desktop notifications and the
+- `desktop/player/` (`melodie-desktop-player`): the program `melodie`: command line, daemon (libmpv), MPRIS, desktop notifications and the
   background synchronisation launcher.
-- `melodie-desktop`: the window (gpui-kit on GPUI Fast, see [docs/gui-toolkit.md](docs/gui-toolkit.md)).
+- `desktop/window/` (`melodie-desktop`): the window (gpui-kit on GPUI Fast, see [docs/gui-toolkit.md](docs/gui-toolkit.md)).
   A program of its own, so that the command line stays small and quick to start and does not pay
   for the window's build. Its first build is long (several minutes); without the default
   `gpui-fast` feature it builds on upstream GPUI from the same source.
