@@ -113,6 +113,64 @@ test("a removed row leaves", async ({ page }) => {
   await expect(leaving).toHaveCount(0)
 })
 
+test("the last row stays whole while the rows above it leave", async ({ page }) => {
+  await titles(page).first().scrollIntoViewIfNeeded()
+  await last(page, "settle", 3000)
+  const frame = shown(page, "Table").locator("[data-slot=table-container]")
+  const height = () => frame.evaluate((one) => one.getBoundingClientRect().height)
+  const before = await height()
+  const seen = await frame.evaluate(async (box) => {
+    const cut: number[] = []
+    let moving = 0
+    const watch = async () => {
+      for (let i = 0; i < 20; i++) {
+        await new Promise(requestAnimationFrame)
+        const rows = [...box.querySelectorAll("tbody tr")]
+        cut.push(Math.max(...rows.map((row) => row.getBoundingClientRect().bottom)) - box.getBoundingClientRect().bottom)
+        if (getComputedStyle(rows.at(-1)!).translate !== "none") moving++
+      }
+    }
+    const remove = (title: string) => box.querySelector<HTMLButtonElement>(`[aria-label='Retirer ${title}']`)!.click()
+    remove("Marée haute")
+    await watch()
+    // The second one in the middle of the first motion, then a sort in the middle of both.
+    remove("Sous la lampe")
+    await watch()
+    box.parentElement!.querySelector("button")!.click()
+    await watch()
+    return { cut: Math.max(...cut), moving }
+  })
+  expect(seen.moving, "the last row was on its way").toBeGreaterThan(30)
+  expect(seen.cut, "how much of a row is under the edge").toBeLessThan(1)
+  await expect.poll(height).toBeCloseTo(before - 2 * 52, 0)
+})
+
+for (const lines of [1, 2, 3]) {
+  test(`a text of ${lines} line${lines > 1 ? "s" : ""} is gone before the title reaches it`, async ({ page }) => {
+    const met = await page.locator("main").evaluate(async (main, count) => {
+      const title = main.querySelector("h1")!
+      const text = main.querySelector<HTMLElement>(".page-title-more")!
+      text.style.whiteSpace = "pre"
+      text.textContent = ["Un", "Deux", "Trois"].slice(0, count).join("\n")
+      const frames = async () => {
+        for (let i = 0; i < 3; i++) await new Promise(requestAnimationFrame)
+      }
+      await frames()
+      const seen: { over: boolean; opacity: number }[] = []
+      for (let top = 0; top <= 120; top += 2) {
+        main.scrollTo(0, top)
+        await frames()
+        seen.push({ over: title.getBoundingClientRect().bottom > text.getBoundingClientRect().top + 0.5, opacity: Number(getComputedStyle(text).opacity) })
+      }
+      return { height: text.offsetHeight, first: seen[0], over: seen.filter((one) => one.over).map((one) => one.opacity) }
+    }, lines)
+    expect(met.height).toBe(20 * lines)
+    expect(met.first).toEqual({ over: false, opacity: 1 })
+    expect(met.over.length, "the title passes over the text").toBeGreaterThan(0)
+    expect(Math.max(...met.over), "what is left of the text under the title").toBeLessThan(0.05)
+  })
+}
+
 test("the title of the page shrinks with the scroll and stays, on one line", async ({ page }) => {
   const title = page.getByRole("heading", { level: 1 })
   const height = () => title.evaluate((one) => one.getBoundingClientRect().height)

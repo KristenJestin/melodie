@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test"
-import { expect, shown, test } from "./page"
+import { expect, shown, test, token } from "./page"
 
 const focused = (page: Page) =>
   page.evaluate(() => {
@@ -10,13 +10,7 @@ const focused = (page: Page) =>
   })
 
 test("the keyboard alone reaches everything, and the focus is seen", async ({ page }) => {
-  const pink = await page.evaluate(() => {
-    const probe = document.body.appendChild(document.createElement("i"))
-    probe.style.color = "var(--ring)"
-    const color = getComputedStyle(probe).color
-    probe.remove()
-    return color
-  })
+  const pink = await token(page, "ring")
   let reached = 0
   for (;;) {
     await page.keyboard.press("Tab")

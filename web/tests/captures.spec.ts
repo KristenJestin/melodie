@@ -1,9 +1,9 @@
 // Every component in every state, light and dark, for the eyes: CI keeps the folder `captures` with the run.
 import type { Locator, Page } from "@playwright/test"
-import { expect, last, shown, test } from "./page"
+import { expect, last, shown, test, token } from "./page"
 
 // High enough for the whole page: nothing scrolls under the pointer.
-const whole = { width: 1280, height: 2800 }
+const whole = { width: 1280, height: 4000 }
 const file = (theme: string, name: string) => `captures/${theme}/${name}.png`
 
 /** One image of the same element in several states, each under its name. */
@@ -93,7 +93,7 @@ for (const theme of ["light", "dark"] as const) {
       await page.setViewportSize(whole)
       const beside = async () => {
         const box = (await shown(page, "Tooltip").boundingBox())!
-        return page.screenshot({ clip: { x: box.x - 60, y: box.y, width: 460, height: box.height } })
+        return page.screenshot({ clip: { x: box.x - 60, y: box.y, width: 460, height: box.height + 24 } })
       }
       const states: [string, Buffer][] = []
       for (const [i, side] of ["top", "bottom", "left", "right"].entries()) {
@@ -109,9 +109,16 @@ for (const theme of ["light", "dark"] as const) {
     })
 
     test("the toasts", async ({ page }) => {
-      for (const type of ["plain", "success", "info", "warning", "error", "loading"]) await page.locator(`[data-toast=${type}]`).click()
-      await page.waitForTimeout(900)
-      await page.screenshot({ path: file(theme, "toast"), clip: { x: 860, y: 300, width: 420, height: 600 } })
+      const states: [string, Buffer][] = []
+      // Three at most are on the page together.
+      for (const types of [["plain", "success", "info"], ["warning", "error", "loading"]]) {
+        await page.reload()
+        for (const type of types) await page.locator(`[data-toast=${type}]`).click()
+        await expect(page.locator("[data-slot=toast]")).toHaveCount(3)
+        await page.waitForTimeout(900)
+        states.push([types.join(", "), await page.screenshot({ clip: { x: 860, y: 600, width: 420, height: 300 } })])
+      }
+      await sheet(page, file(theme, "toast"), states)
     })
 
     test("an input that is focused and filled", async ({ page }) => {
@@ -195,24 +202,68 @@ for (const theme of ["light", "dark"] as const) {
       expect(await wider(page)).toBe(0)
     })
 
-    test("the buttons under the pointer, focused and pressed", async ({ page }) => {
+    test("the question, the tooltip and the toasts at 200 %", async ({ page }) => {
+      await page.setViewportSize({ width: 1280, height: 1200 })
+      await page.evaluate(() => (document.documentElement.style.fontSize = "200%"))
+      await centre(shown(page, "Dialog"))
+      await shown(page, "Dialog").getByRole("button", { name: "Supprimer la playlist" }).click()
+      await page.waitForTimeout(500)
+      await page.screenshot({ path: file(theme, "200-dialog-delete") })
+      await page.keyboard.press("Escape")
+      await expect(page.getByRole("alertdialog")).toHaveCount(0)
+
+      await centre(shown(page, "Tooltip"))
       const states: [string, Buffer][] = []
-      for (const name of ["Écouter", "Annuler", "Retour", "Supprimer", "Autres actions"]) {
+      for (const [i, side] of ["top", "bottom", "left", "right"].entries()) {
+        await shown(page, "Tooltip").getByRole("button").nth(i).hover()
+        await expect(page.getByRole("tooltip")).toHaveCount(1)
+        await page.waitForTimeout(500)
+        const box = (await shown(page, "Tooltip").boundingBox())!
+        states.push([side, await page.screenshot({ clip: { x: 0, y: box.y, width: 960, height: box.height + 40 } })])
+      }
+      await sheet(page, file(theme, "200-tooltip"), states)
+
+      for (const type of ["info", "error", "loading"]) await page.locator(`[data-toast=${type}]`).click()
+      await expect(page.locator("[data-slot=toast]")).toHaveCount(3)
+      await page.waitForTimeout(900)
+      await page.screenshot({ path: file(theme, "200-toast") })
+      expect(await wider(page)).toBe(0)
+    })
+
+    test("the buttons under the pointer, focused and pressed", async ({ page }) => {
+      await page.setViewportSize(whole)
+      const states: [string, Buffer][] = []
+      const buttons = [
+        ["Écouter", "primary", "primary-hover"],
+        ["Annuler", "control", "control-hover"],
+        ["Retour", undefined, "ghost-hover"],
+        ["Supprimer", "destructive-fill", "destructive-fill-hover"],
+        ["Autres actions", undefined, "ghost-hover"],
+      ] as const
+      for (const [name, rest, hover] of buttons) {
         const button = shown(page, "Button").getByRole("button", { name }).first()
+        const fill = { rest: rest ? await token(page, rest) : "rgba(0, 0, 0, 0)", hover: await token(page, hover) }
+        // Taken once the button has the colour of its state, which it still has after the capture.
+        const take = async (state: string, colour: string) => {
+          await expect(button).toHaveCSS("background-color", colour)
+          const png = await around(page, button)
+          expect(await button.evaluate((one) => getComputedStyle(one).backgroundColor), `${name}, ${state}`).toBe(colour)
+          states.push([state === "rest" ? `${name}, rest` : state, png])
+          return png
+        }
         await page.mouse.move(0, 0)
-        states.push([`${name}, rest`, await around(page, button)])
+        const still = await take("rest", fill.rest)
         await button.hover()
-        await page.waitForTimeout(300)
-        states.push(["hover", await around(page, button)])
+        expect((await take("hover", fill.hover)).equals(still), `${name}: the hover is seen`).toBe(false)
         await page.mouse.down()
-        await page.waitForTimeout(300)
-        states.push(["pressed", await around(page, button)])
+        await expect(button).toHaveCSS("translate", "0px 1px")
+        await take("pressed", fill.hover)
         await page.mouse.move(0, 0)
         await page.mouse.up()
         await page.keyboard.press("Shift")
         await button.focus()
-        await page.waitForTimeout(300)
-        states.push(["focus", await around(page, button)])
+        await expect(button).toHaveCSS("outline-style", "solid")
+        await take("focus", fill.rest)
       }
       const waiting = shown(page, "Button").locator("[data-name=waiting]")
       for (const button of await waiting.getByRole("button").all()) await button.click()
