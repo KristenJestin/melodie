@@ -13,6 +13,7 @@ components, native to it, with the same names and the same behaviour.
 | Desktop components | [gpui-design-system](https://github.com/KristenJestin/gpui-design-system), with Mélodie's theme |
 | Android components | `android/`, one module for the components, on Compose |
 | The reference of the web look | the branch `design/web-prototype`: accepted, frozen, never deleted |
+| The reference of the window's look | the branch `design/window-prototype`: accepted, frozen, never deleted |
 
 A generated file is never edited by hand. **No value is written in a screen**: a colour, a size or a duration
 that is not a token is a defect. On the web `npm run values` finds them, and CI runs it.
@@ -47,14 +48,18 @@ adds that ground there first.
 - **In light, pink is never a text colour**: `primary` and `primary-line` are on no `text-on` list. The title that
   plays stays black and semibold, and the mark that moves beside it says it plays: **a playing row always holds
   that mark**, in the queue and in the devices too.
+- **In the window, an Omarchy theme brings its own colours**, and its accent takes the place of the pink.
+  `primary-text` is then the accent where it reads at 4.5:1 on every ground, the ordinary text colour otherwise.
 - On the pink, the tokens win over the web prototype: its light pink is the old, darker one, some of its playing
   rows have only a pink title, and its `--primary` is black or white.
-- One main button per page. The other buttons stay neutral, and so do charts. On a slider, the progress played is
+- One main button per page. The other buttons stay neutral, and so do charts; in the window, the round play
+  buttons (the player bar, a cover, a mix) are `primary` too. On a slider, the progress played is
   `primary-line`. The part played is not told by its colour alone, so `track` and `wave` are not on the `line-on`
   list: a progress bar or a waveform also gives the position another way, the elapsed time or the thumb.
 - Hairlines and framed bands. No nested cards, no blur.
 - Status colours always come with an icon or a word.
-- Keyboard everywhere, a visible focus (one line of `ring`, a little away from the component: the same everywhere), a
+- Keyboard everywhere, a visible focus (one line of `ring`, a little away from the component: the same everywhere,
+  but inside the edge on the rows of the window's lists and menu), a
   tooltip on every icon, readable at 200 % text.
 - **The logo and the loading are one component**, the mark: at rest, waiting, progress, playing, done, server lost. No
   loading shows under 400 ms, and a word always comes with a state.
