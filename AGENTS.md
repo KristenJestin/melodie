@@ -42,9 +42,9 @@ repository; nothing of it lives here.
 
 | Folder | What | Crate |
 |---|---|---|
-| `crates/melodie-core` | the local copy, sync, search, mixes, playlists, the socket's messages; shared by every application | `melodie-core` |
-| `crates/melodie` | the daemon and the command line | `melodie` |
-| `crates/melodie-desktop` | the window (GPUI) | `melodie-desktop` |
+| `core/` | the local copy, sync, search, mixes, playlists, the socket's messages; shared by every application | `melodie-core` |
+| `desktop/player/` | the daemon and the command line, the program `melodie` | `melodie-desktop-player` |
+| `desktop/window/` | the window (GPUI) | `melodie-desktop` |
 | `docs/` | the pages above | |
 | `tools/`, `dist/`, `.github/` | checks, packaging, install, CI | |
 
