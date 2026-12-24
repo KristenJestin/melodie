@@ -19,6 +19,8 @@ mod quick_view;
 mod search;
 mod sidebar;
 mod signin;
+#[cfg(test)]
+mod stand_in;
 #[cfg(feature = "frame-stats")]
 mod stats;
 mod tables;

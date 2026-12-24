@@ -79,7 +79,7 @@ impl Waves {
             None => false,
             // nothing was done: the tracks keep their tries
             Some(Fetch::Locked) => true,
-            Some(Fetch::Done | Fetch::Failed | Fetch::Stopped) => {
+            Some(Fetch::Done | Fetch::Failed | Fetch::NotStarted(_) | Fetch::Stopped) => {
                 for id in round.missing {
                     *self.tries.entry(id).or_default() += 1;
                 }
@@ -444,16 +444,12 @@ mod tests {
     /// A stand-in for `melodie`: a shell script that keeps its input and its pid, then runs
     /// `body`.
     fn program(dir: &std::path::Path, body: &str) -> std::path::PathBuf {
-        use std::os::unix::fs::PermissionsExt as _;
-        let path = dir.join("melodie");
         let script = format!(
             "#!/bin/sh\necho $$ > {pid}\ncat > {input}\n{body}\n",
             pid = dir.join("pid").display(),
             input = dir.join("input").display(),
         );
-        std::fs::write(&path, script).unwrap();
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
-        path
+        crate::stand_in::melodie(dir, &script)
     }
 
     #[test]
@@ -473,7 +469,10 @@ mod tests {
         let broken = program(dir.path(), "exit 3");
         assert_eq!(fetch(&broken, &wanted, FETCH_LIMIT), Fetch::Failed);
         let missing = dir.path().join("nothing-here");
-        assert_eq!(fetch(&missing, &wanted, FETCH_LIMIT), Fetch::Failed);
+        assert!(matches!(
+            fetch(&missing, &wanted, FETCH_LIMIT),
+            Fetch::NotStarted(_)
+        ));
     }
 
     /// Issue #106: a `waveform-fetch` that never ends (an unreachable server, a stuck lock) kept

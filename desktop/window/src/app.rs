@@ -686,11 +686,7 @@ pub fn bare(env: Env, program: PathBuf, cx: &mut App) -> Entity<Shared> {
 /// for `bare`.
 #[cfg(test)]
 pub fn fake_melodie(dir: &std::path::Path) -> PathBuf {
-    use std::os::unix::fs::PermissionsExt as _;
-    let program = dir.join("melodie");
-    std::fs::write(&program, "#!/bin/sh\n{ echo \"$*\"; cat; } >> \"$0.ran\"\n").unwrap();
-    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
-    program
+    crate::stand_in::melodie(dir, "#!/bin/sh\n{ echo \"$*\"; cat; } >> \"$0.ran\"\n")
 }
 
 /// What the `fake_melodie` at `program` was asked so far.
@@ -1017,11 +1013,9 @@ mod tests {
 
     #[test]
     fn a_failed_play_of_a_playlist_does_not_claim_the_next_queue() {
-        use std::os::unix::fs::PermissionsExt as _;
         let dir = tempfile::tempdir().unwrap();
-        let program = dir.path().join("melodie");
-        std::fs::write(&program, "#!/bin/sh\necho 'no daemon' >&2\nexit 1\n").unwrap();
-        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let script = "#!/bin/sh\necho 'no daemon' >&2\nexit 1\n";
+        let program = crate::stand_in::melodie(dir.path(), script);
         let env = Env::with_home(dir.path().join("home"));
         let mut app = TestAppContext::single();
         let shared = app.update(|cx| bare(env, program, cx));
