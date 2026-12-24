@@ -49,6 +49,7 @@ repository; nothing of it lives here.
 | `core/` | the local copy, sync, search, mixes, playlists, the socket's messages; shared by every application | `melodie-core` |
 | `desktop/player/` | the daemon and the command line, the program `melodie` | `melodie-desktop-player` |
 | `desktop/window/` | the window (GPUI) | `melodie-desktop` |
+| `web/` | the web application (Solid, Vite, Tailwind), and the page that shows its components | |
 | `android/` | a trial: the core called from Kotlin ([docs/android-trial.md](docs/android-trial.md)); its crate is built when it is named, never by a bare `cargo build` | `melodie-android` |
 | `server/` | the server: one module per part in `server/src/parts/`, with its routes and its migrations; `openapi.json` is generated | `melodie-server` |
 | `Dockerfile`, `deploy/` | the server's image, the compose file that starts it, their checks | |
@@ -56,7 +57,7 @@ repository; nothing of it lives here.
 | `docs/` | the pages above | |
 | `tools/`, `dist/`, `.github/` | checks, packaging, install, CI | |
 
-To come, each with its issue: `protocol/`, `web/`.
+To come, with its issue: `protocol/`.
 
 ## Commands
 
@@ -69,7 +70,8 @@ cargo clippy --all-targets -- -D warnings
 cargo clippy -p melodie-server --all-targets -- -D warnings
 UPDATE_OPENAPI=1 cargo test -p melodie-server --test http openapi   # writes server/openapi.json
 cargo fmt --check
-node design/tokens.mjs                  # after a change of design/tokens.json: writes web/src/tokens.css
+node design/tokens.mjs                  # after a change of design/tokens.json: writes web/src/tokens.css and theme.css
+npm ci --ignore-scripts --prefix web    # once, then in web/: npm run values, types, build, test
 tools/commit-message.sh --range origin/dev..HEAD
 git config core.hooksPath .githooks     # once per clone: the commit-msg and pre-commit hooks
 ```
