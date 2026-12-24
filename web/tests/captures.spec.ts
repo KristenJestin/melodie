@@ -1,6 +1,6 @@
 // Every component in every state, light and dark, for the eyes: CI keeps the folder `captures` with the run.
 import type { Locator, Page } from "@playwright/test"
-import { shown, test } from "./page"
+import { expect, last, shown, test } from "./page"
 
 const file = (theme: string, name: string) => `captures/${theme}/${name}.png`
 
@@ -27,8 +27,148 @@ for (const theme of ["light", "dark"] as const) {
   test.describe(theme, () => {
     test.use({ colorScheme: theme })
 
-    test("the buttons at rest and disabled", async ({ page }) => {
-      await shown(page, "Button").screenshot({ path: file(theme, "button") })
+    test("every component at rest, and the whole page", async ({ page }) => {
+      for (const name of ["Mark", "Button", "Input", "Slider", "Cover", "Table", "Empty"]) {
+        await shown(page, name).scrollIntoViewIfNeeded()
+        await page.waitForTimeout(600)
+        await shown(page, name).screenshot({ path: file(theme, name.toLowerCase()) })
+      }
+    })
+
+    test("the mark in its six states, moment after moment", async ({ page }) => {
+      const box = shown(page, "Mark").locator("[data-name=changing]")
+      const mark = box.locator("[data-slot=mark]")
+      const states: [string, Buffer][] = []
+      for (const word of ["Chargement", "Première analyse", "Lecture en cours", "Terminé", "Serveur perdu", "Au repos"]) {
+        await box.getByRole("button", { name: word }).click()
+        for (const moment of ["1", "2", "3", "4"]) {
+          await page.waitForTimeout(150)
+          states.push([`${word} ${moment}`, await around(page, mark)])
+        }
+        await page.waitForTimeout(600)
+        states.push([`${word}, later`, await around(page, mark)])
+      }
+      await sheet(page, file(theme, "mark-states"), states)
+    })
+
+    test("a menu, opened and used", async ({ page }) => {
+      await shown(page, "Menu").getByRole("button").click()
+      const menu = page.getByRole("menu")
+      const states: [string, Buffer][] = []
+      const take = async (name: string) => {
+        await page.waitForTimeout(400)
+        states.push([name, await around(page, menu)])
+      }
+      await take("open")
+      await page.getByRole("menuitem", { name: "Renommer" }).hover()
+      await take("an item under the pointer")
+      await page.getByRole("menuitem", { name: "Supprimer" }).hover()
+      await take("delete under the pointer")
+      await sheet(page, file(theme, "menu"), states)
+      await page.screenshot({ path: file(theme, "menu-in-page") })
+    })
+
+    test("the dialogs", async ({ page }) => {
+      for (const [name, button] of [["dialog", "Inviter quelqu’un"], ["dialog-delete", "Supprimer la playlist"]] as const) {
+        await shown(page, "Dialog").getByRole("button", { name: button }).click()
+        await page.waitForTimeout(500)
+        await page.screenshot({ path: file(theme, name) })
+        await page.keyboard.press("Escape")
+        await page.waitForTimeout(300)
+      }
+    })
+
+    test("the tooltips, and an icon that is on", async ({ page }) => {
+      const states: [string, Buffer][] = []
+      for (const [i, side] of ["top", "bottom", "left", "right"].entries()) {
+        await shown(page, "Tooltip").getByRole("button").nth(i).hover()
+        await page.waitForTimeout(1200)
+        states.push([side, await shown(page, "Tooltip").screenshot()])
+      }
+      await shown(page, "Tooltip").getByRole("button").first().click()
+      await page.mouse.move(0, 0)
+      await page.waitForTimeout(400)
+      states.push(["liked", await shown(page, "Tooltip").screenshot()])
+      await sheet(page, file(theme, "tooltip"), states)
+    })
+
+    test("the toasts", async ({ page }) => {
+      for (const type of ["plain", "success", "info", "warning", "error", "loading"]) await page.locator(`[data-toast=${type}]`).click()
+      await page.waitForTimeout(900)
+      await page.screenshot({ path: file(theme, "toast"), clip: { x: 860, y: 300, width: 420, height: 600 } })
+    })
+
+    test("an input that is focused and filled", async ({ page }) => {
+      const input = shown(page, "Input").getByRole("textbox").first()
+      await input.fill("Matins lents")
+      await page.waitForTimeout(300)
+      await shown(page, "Input").screenshot({ path: file(theme, "input-focus") })
+    })
+
+    test("a slider under the pointer and focused", async ({ page }) => {
+      const states: [string, Buffer][] = []
+      for (const name of ["Position dans le morceau", "Volume"]) {
+        const slider = shown(page, "Slider").locator("[data-slot=slider]").filter({ has: page.getByRole("slider", { name }) }).first()
+        await slider.locator("[data-slot=slider-thumb]").hover()
+        await page.waitForTimeout(300)
+        states.push([`${name}, hover`, await around(page, slider)])
+        await page.mouse.move(0, 0)
+        await page.keyboard.press("Tab")
+        await slider.getByRole("slider").focus()
+        await page.waitForTimeout(300)
+        states.push(["focus", await around(page, slider)])
+      }
+      await sheet(page, file(theme, "slider-states"), states)
+    })
+
+    test("a row under the pointer, and rows on their way", async ({ page }) => {
+      const table = shown(page, "Table")
+      await table.locator("tbody tr").nth(3).hover()
+      await page.waitForTimeout(500)
+      await table.screenshot({ path: file(theme, "table-hover") })
+      await last(page, "settle", 1500)
+      await last(page, "fade", 1500)
+      await table.getByRole("button", { name: "Trier par titre" }).click()
+      await page.waitForTimeout(150)
+      await table.screenshot({ path: file(theme, "table-sorting") })
+      await page.waitForTimeout(1600)
+      await table.getByRole("button", { name: "Retirer Marée haute" }).click()
+      await page.waitForTimeout(150)
+      await table.screenshot({ path: file(theme, "table-removing") })
+    })
+
+    test("the title of the page, large, on its way and small", async ({ page }) => {
+      const states: [string, Buffer][] = []
+      for (const top of [0, 25, 400]) {
+        await page.locator("main").evaluate((main, to) => main.scrollTo(0, to), top)
+        await page.waitForTimeout(200)
+        states.push([`${top} px of scroll`, await page.screenshot({ clip: { x: 0, y: 0, width: 960, height: 180 } })])
+      }
+      await sheet(page, file(theme, "page-title"), states)
+    })
+
+    test("the page in a narrow window", async ({ page }) => {
+      await page.setViewportSize({ width: 390, height: 844 })
+      await page.waitForTimeout(700)
+      await page.screenshot({ path: file(theme, "narrow") })
+    })
+
+    test("the text at 200 %", async ({ page }) => {
+      await page.evaluate(() => (document.documentElement.style.fontSize = "200%"))
+      for (const name of ["Mark", "Button", "Input", "Slider", "Cover", "Table", "Empty"]) {
+        await shown(page, name).scrollIntoViewIfNeeded()
+        await page.waitForTimeout(700)
+        await shown(page, name).screenshot({ path: file(theme, `200-${name.toLowerCase()}`) })
+      }
+      await shown(page, "Dialog").getByRole("button", { name: "Inviter quelqu’un" }).click()
+      await page.waitForTimeout(500)
+      await page.screenshot({ path: file(theme, "200-dialog") })
+      await page.keyboard.press("Escape")
+      await shown(page, "Menu").getByRole("button").click()
+      await page.waitForTimeout(500)
+      await page.screenshot({ path: file(theme, "200-menu") })
+      // Nothing is wider than the window.
+      expect(await page.locator("main").evaluate((main) => main.scrollWidth - main.clientWidth)).toBe(0)
     })
 
     test("the buttons under the pointer, focused and pressed", async ({ page }) => {
