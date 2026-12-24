@@ -61,7 +61,7 @@ jobs:
         run: |
           paths="$RUNNER_TEMP/paths"
           : > "$paths"
-          if [ "$GITHUB_EVENT_NAME" = pull_request ] && [ "$GITHUB_BASE_REF" = dev ] && git rev-parse --verify --quiet HEAD^2; then
+          if [ "$GITHUB_EVENT_NAME" = pull_request ] && [ "$GITHUB_BASE_REF" = ci/138-trial-base ] && git rev-parse --verify --quiet HEAD^2; then
             git diff --name-only --no-renames -z HEAD^1 HEAD > "$paths"
           fi
           tr '\0' '\n' < "$paths"
