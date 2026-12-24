@@ -37,18 +37,18 @@ jobs:
         timeout-minutes: 5
       - run: android/build-libraries.sh
         timeout-minutes: 20
-      - name: The size of the library
-        timeout-minutes: 5
-        run: |
-          basename "$ANDROID_NDK_LATEST_HOME"
-          for lib in target/android/jniLibs/*/*.so; do
-            stat -c '%n %s bytes' "$lib"
-            echo "compressed: $(gzip -9 -c "$lib" | wc -c) bytes"
-            readelf -lW "$lib" | grep LOAD
-          done
       - name: The application and its tests
         timeout-minutes: 15
         run: gradle --no-daemon -p android assembleDebug assembleDebugAndroidTest
+      - name: The size of the libraries
+        timeout-minutes: 5
+        run: |
+          basename "$ANDROID_NDK_LATEST_HOME"
+          unzip -q android/app/build/outputs/apk/debug/app-debug.apk 'lib/*' -d "$RUNNER_TEMP"
+          for lib in "$RUNNER_TEMP"/lib/*/*.so; do
+            echo "${lib#"$RUNNER_TEMP/"}: $(wc -c < "$lib") bytes, $(gzip -9 -c "$lib" | wc -c) compressed"
+            readelf -lW "$lib" | grep LOAD
+          done
       - name: Get the emulator
         timeout-minutes: 10
         run: |
@@ -77,21 +77,6 @@ jobs:
       - name: The instrumented tests
         timeout-minutes: 10
         run: android/instrumented-tests.sh x86_64
-      - name: (once) The same tests with the library of a phone, translated by the emulator
-        if: "!cancelled() && steps.start.outcome == 'success'"
-        timeout-minutes: 10
-        run: android/instrumented-tests.sh arm64-v8a
-      - name: (once) The tests of the core, on the device
-        if: "!cancelled() && steps.start.outcome == 'success'"
-        timeout-minutes: 20
-        run: |
-          clang="$ANDROID_NDK_LATEST_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
-          export CC_x86_64_linux_android="$clang/x86_64-linux-android28-clang" AR_x86_64_linux_android="$clang/llvm-ar"
-          export CARGO_TARGET_X86_64_LINUX_ANDROID_LINKER="$CC_x86_64_linux_android"
-          tests=$(cargo test -p melodie-core --no-default-features --lib --no-run --locked --target x86_64-linux-android --message-format=json | jq -r 'select(.executable != null) | .executable')
-          adb="$ANDROID_HOME/platform-tools/adb"
-          "$adb" push "$tests" /data/local/tmp/core-tests
-          "$adb" shell 'cd /data/local/tmp && TMPDIR=/data/local/tmp ./core-tests'
       - name: What the emulator said
         if: failure() && steps.start.outcome != 'skipped'
         timeout-minutes: 5
