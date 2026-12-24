@@ -99,6 +99,53 @@ impl Job for Patient {
     }
 }
 
+/// Several at once. It takes its time, then goes on or fails.
+#[derive(Serialize, Deserialize)]
+struct Outside {
+    batches: u32,
+    ms: u64,
+    fails: bool,
+    #[serde(skip)]
+    done: u32,
+}
+
+impl Job for Outside {
+    const NAME: &'static str = "outside";
+    const QUEUE: Queue = Queue::Outside;
+
+    async fn batch(&mut self, app: &App) -> Result<Batch, Failure> {
+        begin(app).await?;
+        tokio::time::sleep(Duration::from_millis(self.ms)).await;
+        if self.fails {
+            return Err(Failure::new(REASON, CAUSE));
+        }
+        self.done += 1;
+        Ok(if self.done == self.batches {
+            Batch::Done
+        } else {
+            Batch::More {
+                done: self.done,
+                total: Some(self.batches),
+            }
+        })
+    }
+}
+
+/// `Counting` as an older version would have written it.
+#[derive(Serialize, Deserialize)]
+struct OldCounting {
+    batches: String,
+}
+
+impl Job for OldCounting {
+    const NAME: &'static str = Counting::NAME;
+    const QUEUE: Queue = Counting::QUEUE;
+
+    async fn batch(&mut self, _: &App) -> Result<Batch, Failure> {
+        unreachable!("it is only asked for")
+    }
+}
+
 /// Computes without ever awaiting, a second per batch, without end.
 #[derive(Serialize, Deserialize)]
 struct Heavy;
@@ -127,6 +174,7 @@ fn parts() -> Vec<Part> {
             Kind::of::<Counting>(),
             Kind::of::<Failing>(),
             Kind::of::<Patient>(),
+            Kind::of::<Outside>(),
             Kind::of::<Heavy>(),
         ],
         ..Part::default()
@@ -537,6 +585,134 @@ async fn a_batch_that_does_not_end_does_not_hold_the_stop_past_10_s() {
     assert!(took < Duration::from_secs(10), "{took:?}");
     assert_eq!(count(&pool, "select count(*) from kept").await, 0);
     wait(&pool, "select status = 'Pending' from apalis.jobs").await;
+}
+
+/// A job that kills the server each time would kill it for ever. The death of a server is a try: past the
+/// last one, the job is not started.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_job_whose_server_dies_each_time_is_given_up_after_its_last_try() {
+    let (database, pool) = database().await;
+    Running::start(&database).await.stop().await;
+    ask_for(&pool, Failing).await;
+    // As apalis leaves it once three servers died in the middle of it: it has three tries.
+    sqlx::query("update apalis.jobs set attempts = 3")
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    let server = Running::start(&database).await;
+    wait(
+        &pool,
+        "select status in ('Killed', 'Failed') from apalis.jobs",
+    )
+    .await;
+    let started = count(&pool, "select count(*) from begun").await;
+    assert_eq!(started, 0, "it was started again");
+    let jobs = listed(server.address).await;
+    assert_eq!(jobs[0]["state"], "given_up", "{jobs:?}");
+    let reason = jobs[0]["reason"].as_str().unwrap();
+    assert!(reason.contains("server stopped"), "{reason}");
+    server.stop().await;
+}
+
+/// The worker ends when the database refuses it, the batch it started does not: nothing else starts in
+/// its place before its end.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_job_never_runs_beside_itself_when_the_database_fails() {
+    let (database, pool) = database().await;
+    let mut server = process(&database);
+    server.address();
+    let job = Counting {
+        batches: 2,
+        ms: 12_000,
+    };
+    ask_for(&pool, job).await;
+    wait(&pool, "select count(*) = 1 from begun").await;
+    // Longer than between two heartbeats: one of them fails.
+    sqlx::query("alter table apalis.workers rename to away")
+        .execute(&pool)
+        .await
+        .unwrap();
+    server.says("it starts again");
+    sqlx::query("alter table apalis.away rename to workers")
+        .execute(&pool)
+        .await
+        .unwrap();
+    wait(&pool, "select count(*) = 1 from kept").await;
+    let started = begun(&pool).await;
+    assert!(
+        started.iter().filter(|batch| **batch == 0).count() == 1,
+        "the first batch ran beside itself: {started:?}"
+    );
+    // And the job goes on.
+    wait(&pool, "select count(*) = 2 from begun").await;
+}
+
+/// Its batch may fail after the cancellation: it is not tried again, nor listed as such.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_job_cancelled_during_a_batch_that_fails_leaves_the_list() {
+    let (database, pool) = database().await;
+    let server = Running::start(&database).await;
+    let job = Outside {
+        batches: 1,
+        ms: 1500,
+        fails: true,
+        done: 0,
+    };
+    let id = ask_for(&pool, job).await;
+    wait(&pool, "select count(*) = 1 from begun").await;
+    let asked = format!("POST /v1/admin/jobs/{id}/cancel");
+    is(&request(server.address, Some("admin"), asked).await, 204);
+    wait(
+        &pool,
+        "select status in ('Killed', 'Failed') from apalis.jobs",
+    )
+    .await;
+    let jobs = listed(server.address).await;
+    assert!(jobs.is_empty(), "{jobs:?}");
+    server.stop().await;
+}
+
+/// Two jobs of one queue: one ends its work during the stop, the other has more to do.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_job_done_during_a_stop_is_not_done_again() {
+    let (database, pool) = database().await;
+    let server = Running::start(&database).await;
+    for batches in [1, 60] {
+        let job = Outside {
+            batches,
+            ms: 3000,
+            fails: false,
+            done: 0,
+        };
+        ask_for(&pool, job).await;
+    }
+    wait(&pool, "select count(*) = 2 from begun").await;
+    server.stop().await;
+    let left: Vec<(String, i32)> =
+        sqlx::query_as("select status, attempts from apalis.jobs order by status")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    let expected = [("Done".to_owned(), 1), ("Pending".to_owned(), 0)];
+    assert_eq!(left, expected);
+}
+
+/// What a job was asked for may be a title or an address.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_job_that_cannot_be_read_is_given_up_and_its_content_is_not_logged() {
+    let (database, pool) = database().await;
+    let mut server = process(&database);
+    server.address();
+    let job = OldCounting {
+        batches: "an-invented-title".to_owned(),
+    };
+    ask_for(&pool, job).await;
+    wait(&pool, "select status = 'Killed' from apalis.jobs").await;
+    server.terminate();
+    let (_, said) = server.end();
+    assert!(said.contains("cannot read this job"), "{said}");
+    assert!(!said.contains("an-invented-title"), "{said}");
 }
 
 /// The queue has its own migrations: a newer one is also a newer server.
