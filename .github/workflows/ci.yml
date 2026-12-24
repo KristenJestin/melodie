@@ -90,6 +90,10 @@ jobs:
   # protocol
 
   # server
+  server:
+    needs: changes
+    if: fromJSON(needs.changes.outputs.parts).server
+    uses: ./.github/workflows/server.yml
 
   # web
 
@@ -117,6 +121,7 @@ jobs:
       # protocol
 
       # server
+      - server
 
       # web
 
@@ -135,6 +140,9 @@ jobs:
       - name: Every crate has a part that tests it
         timeout-minutes: 5
         run: .github/parts/crates.sh
+      - name: tokio stays in the server
+        timeout-minutes: 5
+        run: .github/parts/tokio.sh
       - name: Every part asked for is green
         timeout-minutes: 5
         env:

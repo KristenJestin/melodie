@@ -1,0 +1,21 @@
+# The checks of `server/`, called by ci.yml. The tests start a PostgreSQL of their own, with the programs
+# the runner has (`initdb`, `postgres`): no service, no container.
+name: server
+
+on:
+  workflow_call:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        timeout-minutes: 5
+      - run: rustup component add rustfmt clippy
+        timeout-minutes: 5
+      - run: cargo fmt -p melodie-server --check
+        timeout-minutes: 5
+      - run: cargo clippy -p melodie-server --all-targets --locked -- -D warnings
+        timeout-minutes: 15
+      - run: cargo test -p melodie-server --locked --no-fail-fast
+        timeout-minutes: 20

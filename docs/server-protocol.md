@@ -1,6 +1,7 @@
 # Mélodie server: protocol v1
 
-This page is the contract between the server and its clients. Nothing here is implemented yet.
+This page is the contract between the server and its clients. What the server already answers is in
+`server/openapi.json`, generated from its code; the rest is to come.
 
 **Step** 1 is the server, the web and the computer (milestones 2.0 to 2.7), 2 is the Android application, 3 is
 comfort, 4 is speakers and sharing. What is not marked belongs to step 1. Within a step, the milestones say the order.
@@ -67,7 +68,8 @@ therefore never overwrite what has been playing elsewhere since.
 ### Versions
 
 `GET /v1/info` needs no login: `{version, api, min_client, history, login: {issuer, client_id}}`. A
-person types only the address of the server; the rest comes from there.
+person types only the address of the server; the rest comes from there. `login` is null while no provider is
+configured.
 
 - The server is updated first. It keeps answering the applications of the last six months.
 - An application older than `min_client` says "update me" and keeps working on its own copy.
@@ -77,7 +79,12 @@ person types only the address of the server; the rest comes from there.
 
 Every error has a stable `code`: `unauthorized`, `not_allowed`, `not_found`, `cursor_expired`,
 `history_changed`, `device_offline`, `transfer_failed`, `client_too_old`, `too_many_requests`,
-`too_large`, `read_only`. The text beside it is for a person and may change.
+`too_large`, `read_only`, `invalid`, `unavailable`, `internal`.
+The text beside it is for a person and may change.
+
+- `invalid`, 400: the request cannot be read (malformed JSON, a parameter of the wrong type).
+- `unavailable`, 503: the server runs and cannot answer now, for instance when its database does not.
+- `internal`, 500: the server failed. The cause is in its log only.
 
 Limits: 1 MB per message and per request, 500 operations per batch, 10,000 entries in a queue, 5 MB for an
 image, 20 connections per account.
@@ -587,9 +594,11 @@ bitrate), never its title, and never the plays, likes or playlists of another ac
   can be deleted at any time.
 - **Everything that cannot be computed again is in PostgreSQL**, images added by a person included, so one
   `pg_dump` is a whole backup. The server makes one each night, see "Administration".
-- Configuration by environment variables, checked at start with a clear message.
+- Configuration by environment variables, checked at start with a clear message: everything wrong at once, by
+  the name of the variable, never its value. See "Variables".
 - Migrations run at start, one server at a time. A server older than its database refuses to start.
-- On stop: new requests refused, session saved, connections closed, within 10 s.
+- On stop: new requests refused, session saved, connections closed, within 10 s. The requests under way have
+  8 s of them.
 - **Alerts**: music folder missing, scan failed, job given up, cache disk nearly full. They are always on the web page.
   They are also sent, once when it starts and once when it is over, if the configuration gives an address (a plain
   `POST`, readable by ntfy; its token in a secret file). An `admin` turns each kind on or off, and sends a test, from the
@@ -597,9 +606,22 @@ bitrate), never its title, and never the plays, likes or playlists of another ac
 - A second server, for trials, runs beside the real one with its own database on the same read-only
   folder. **The maintainer's real data is never used for development.**
 
+### Variables
+
+| Variable | What | Without it |
+|---|---|---|
+| `MELODIE_DATABASE_URL` | the PostgreSQL database, `postgres://user@host/name`. Its parameters are `host`, `port`, `user`, `dbname` and `sslmode`, any other is refused, a password too. The connection is never encrypted: the database is on the same machine or a network of its own | the server does not start |
+| `MELODIE_DATABASE_PASSWORD_FILE` | the file that holds the password of the database | no password is given |
+| `MELODIE_LISTEN` | the address and the port to listen on, in plain HTTP, behind the reverse proxy | `127.0.0.1:8080` |
+| `MELODIE_LOG` | `error`, `warn`, `info`, `debug` or `trace`, for the server's own lines; its libraries stay at `warn` | `info` |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | the `http://` address of an OpenTelemetry collector (OTLP over HTTP, without TLS) | no trace leaves the server |
+
+An empty variable counts as absent. The variables of PostgreSQL programs (`PGHOST`, `PGPASSWORD`…) are refused: they would
+win over the address without a word.
+
 ### Tables
 
-`accounts`, `devices`, `sessions`; `files`, `tracks`, `albums`, `artists`, `credits`, `raw_tags`, `covers`;
+`server` (one row: `history`), `melodie_migrations`; `accounts`, `devices`, `sessions`; `files`, `tracks`, `albums`, `artists`, `credits`, `raw_tags`, `covers`;
 `waveforms`, `genres`, `genre_parents`, `genre_forms`; `mixes`, `mix_rows`, `neighbours`;
 `playlists`, `playlist_rows`, `likes`, `ratings`, `plays`, `images`; `operations`, `changes`; `settings`, `log`, `audit`, `backups`. Each personal
 table carries the account from the first day, even with a single one.
