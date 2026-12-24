@@ -244,11 +244,17 @@ a better method is a version number to raise. The queue never holds one job per 
 - Heavy work is done by child processes (ffmpeg) at low CPU and disk priority, with a time limit: a
   broken file cannot take the server down. **Listening goes first**: a track asked for now is made at
   once, outside the queue, and `heavy` waits.
-- A job whose server died is taken back after the heartbeat delay. Every job can therefore run twice
-  without harm. On stop, the server finishes the current batch.
-- `GET /v1/jobs` lists running, waiting and failed jobs with their progress; `POST /v1/scan` asks for a
-  scan; `POST /v1/jobs/{id}/retry` and `/cancel`. Progress is pushed on the WebSocket, at most once a
-  second, to the web page only.
+- A job whose server died is taken back after the heartbeat delay: 15 s after the last sign of life, a sign
+  being given every 5 s. Every job can therefore run twice without harm, and that death counts as a try.
+- On stop, the server finishes the current batch of each job, for 7 s at most, and gives the job back: the
+  next start goes on at once, and it does not count as a try. A longer batch is cut, and done again.
+- `GET /v1/admin/jobs` lists the jobs `running`, `waiting` (for their turn or their next try) and `given_up`,
+  with their progress, their tries and the reason of the last failure: one sentence that says what to do.
+  It is written in the program, so it holds no secret, address nor path; the cause is in the log.
+- `POST /v1/admin/jobs/{id}/retry` tries again now a job given up or waiting, with all its tries.
+  `POST /v1/admin/jobs/{id}/cancel` stops a job, after its current batch if it runs, and takes one given up
+  out of the list. `not_found` when no job with this id can be. `POST /v1/admin/scan` asks for a scan.
+- Progress is pushed on the WebSocket, at most once a second, to the web page only.
 - Each job is an OpenTelemetry trace, with its duration, count and errors.
 
 ### Waveforms
@@ -621,7 +627,7 @@ win over the address without a word.
 
 ### Tables
 
-`server` (one row: `history`), `melodie_migrations`; `accounts`, `devices`, `sessions`; `files`, `tracks`, `albums`, `artists`, `credits`, `raw_tags`, `covers`;
+`server` (one row: `history`), `melodie_migrations`; the schema `apalis` (the queue, with its own migrations), `job_notes`; `accounts`, `devices`, `sessions`; `files`, `tracks`, `albums`, `artists`, `credits`, `raw_tags`, `covers`;
 `waveforms`, `genres`, `genre_parents`, `genre_forms`; `mixes`, `mix_rows`, `neighbours`;
 `playlists`, `playlist_rows`, `likes`, `ratings`, `plays`, `images`; `operations`, `changes`; `settings`, `log`, `audit`, `backups`. Each personal
 table carries the account from the first day, even with a single one.

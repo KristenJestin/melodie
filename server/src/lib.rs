@@ -13,12 +13,12 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use axum::Router;
-use sqlx::PgPool;
 use tokio::net::TcpListener;
-use tokio::sync::oneshot;
+use tokio::sync::{oneshot, watch};
 
 use crate::access::SignIn;
 use crate::config::Config;
+use crate::parts::jobs::{Kind, Runner};
 use crate::parts::{App, Part};
 
 /// How long the requests under way have to finish at a stop. With the second given to the database and
@@ -31,7 +31,8 @@ pub struct Server {
     listener: TcpListener,
     address: SocketAddr,
     router: Router,
-    database: PgPool,
+    app: App,
+    jobs: Vec<Kind>,
 }
 
 #[derive(Debug)]
@@ -69,9 +70,14 @@ impl Server {
             .flat_map(|part| std::mem::take(&mut part.migrations))
             .collect();
         database::migrate(&database, migrations).await?;
+        database::migrate_queue(&database).await?;
+        let jobs = parts
+            .iter_mut()
+            .flat_map(|part| std::mem::take(&mut part.jobs))
+            .collect();
         let app = App {
             history: database::history(&database).await?,
-            database: database.clone(),
+            database,
         };
         let listener = TcpListener::bind(config.listen)
             .await
@@ -81,8 +87,9 @@ impl Server {
         Ok(Server {
             listener,
             address,
-            router: http::router(app, parts, sign_in),
-            database,
+            router: http::router(app.clone(), parts, sign_in),
+            app,
+            jobs,
         })
     }
 
@@ -90,23 +97,31 @@ impl Server {
         self.address
     }
 
-    /// Answers until `stop`, then takes no new request and lets those under way finish.
+    /// Answers and runs the jobs until `stop`, then takes no new request and lets those under way finish,
+    /// and the current batch of each job.
     pub async fn serve(self, stop: impl Future<Output = ()> + Send + 'static) {
+        let (stop_jobs, jobs_stop) = watch::channel(false);
+        let mut jobs = Runner::start(&self.app, self.jobs, jobs_stop);
         let (stopping, stopped) = oneshot::channel();
         let serving = axum::serve(self.listener, self.router).with_graceful_shutdown(async move {
             stop.await;
             tracing::info!("stopping");
+            let _ = stop_jobs.send(true);
             let _ = stopping.send(());
         });
         let too_long = async {
             let _ = stopped.await;
             tokio::time::sleep(LAST_REQUESTS).await;
         };
-        tokio::select! {
-            _ = serving => {}
-            () = too_long => tracing::warn!("requests were still under way after 8 s: they are cut"),
-        }
-        let _ = tokio::time::timeout(LAST_QUERIES, self.database.close()).await;
+        let requests = async {
+            tokio::select! {
+                _ = serving => {}
+                () = too_long => tracing::warn!("requests were still under way after 8 s: they are cut"),
+            }
+        };
+        tokio::join!(requests, jobs.stopped());
+        let close = async { tokio::join!(self.app.database.close(), jobs.database().close()) };
+        let _ = tokio::time::timeout(LAST_QUERIES, close).await;
         tracing::info!("stopped");
     }
 }

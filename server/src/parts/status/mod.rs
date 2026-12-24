@@ -36,6 +36,7 @@ pub fn part() -> Part {
             "server",
             include_str!("migrations/20261224120000_server.sql"),
         )],
+        ..Part::default()
     }
 }
 

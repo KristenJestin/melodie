@@ -1,135 +1,235 @@
-//! The background jobs, on a PostgreSQL of the tests' own.
+//! The background jobs, on a PostgreSQL of the tests' own. The jobs are written here: the built server has
+//! none of them.
 
 mod common;
 
 use std::io::Write;
-use std::process::{Child, Command};
+use std::net::SocketAddr;
+use std::panic::Location;
+use std::process::Command;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use apalis::prelude::*;
-use apalis_postgres::PostgresStorage;
 use common::postgres::Database;
-use melodie_server::config::Config;
+use common::program::{Program, answer, get, send};
+use common::{DOOR, Invented};
+use melodie_server::config::{Config, Telemetry};
+use melodie_server::parts::jobs::{Batch, Failure, Job, Kind, Queue, push};
+use melodie_server::parts::{self, App, Part};
+use melodie_server::{Server, telemetry};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use sqlx::PgPool;
+use tokio::runtime::Runtime;
+use tokio::signal::unix::{SignalKind, signal};
+use tokio::sync::oneshot;
+use tokio::task::JoinHandle;
+use tracing_subscriber::filter::LevelFilter;
 
-/// The queue and nothing around it: five batches of a second, each kept once done.
-async fn five_batches(_: u32, pool: Data<PgPool>) -> Result<(), BoxDynError> {
-    let done: i64 = sqlx::query_scalar("select count(*) from kept")
-        .fetch_one(&*pool)
-        .await?;
-    for batch in done..5 {
-        sqlx::query("insert into begun (batch) values ($1)")
-            .bind(batch)
-            .execute(&*pool)
-            .await?;
-        tokio::time::sleep(Duration::from_secs(1)).await;
-        sqlx::query("insert into kept (batch) values ($1)")
-            .bind(batch)
-            .execute(&*pool)
-            .await?;
-    }
-    Ok(())
-}
+/// What the jobs of the tests write: each batch begun, and each batch kept, once.
+const TABLES: &str =
+    "create table begun (batch bigint not null); create table kept (batch bigint primary key);";
 
-/// Not a test: the process that `a_killed_job_is_taken_back` starts and kills.
-#[tokio::test]
-#[ignore = "started by another test"]
-async fn process_with_a_worker() {
-    let config =
-        Config::read(|name| std::env::var_os(name)).unwrap_or_else(|wrong| panic!("{wrong:?}"));
-    let pool = PgPool::connect_with(config.database).await.unwrap();
-    let queue = apalis_postgres::Config::default()
-        .queue("trial")
-        .batch_size(1)
-        .heartbeat_interval(Duration::from_secs(5))
-        .missed_heartbeats(3);
-    let name = format!("trial-{}", uuid::Uuid::now_v7());
-    WorkerBuilder::new(name.as_str())
-        .backend(
-            PostgresStorage::new(&pool)
-                .with_config(queue)
-                .poll_with_interval(Duration::from_secs(1)),
-        )
-        .data(pool.clone())
-        .concurrency(1)
-        .build(five_batches)
-        .run()
+async fn begin(app: &App) -> Result<i64, sqlx::Error> {
+    sqlx::query_scalar("insert into begun select count(*) from kept returning batch")
+        .fetch_one(&app.database)
         .await
-        .unwrap();
 }
 
-struct Killed(Child);
+/// Keeps some batches, one after the other.
+#[derive(Serialize, Deserialize)]
+struct Counting {
+    batches: u32,
+    ms: u64,
+}
 
-impl Drop for Killed {
-    fn drop(&mut self) {
-        // SIGKILL: the process has no say in it.
-        let _ = self.0.kill();
-        let _ = self.0.wait();
+impl Job for Counting {
+    const NAME: &'static str = "counting";
+    const QUEUE: Queue = Queue::Scan;
+
+    async fn batch(&mut self, app: &App) -> Result<Batch, Failure> {
+        let batch = begin(app).await?;
+        tokio::time::sleep(Duration::from_millis(self.ms)).await;
+        // The same batch twice is the same row.
+        sqlx::query("insert into kept values ($1) on conflict do nothing")
+            .bind(batch)
+            .execute(&app.database)
+            .await?;
+        let done = batch as u32 + 1;
+        Ok(if done == self.batches {
+            Batch::Done
+        } else {
+            Batch::More {
+                done,
+                total: Some(self.batches),
+            }
+        })
     }
 }
 
-fn process(database: &Database) -> Killed {
-    let child = Command::new(std::env::current_exe().unwrap())
-        .args([
-            "--ignored",
-            "--exact",
-            "process_with_a_worker",
-            "--nocapture",
-        ])
-        .env_clear()
-        .env("MELODIE_DATABASE_URL", database.address())
-        .env("MELODIE_DATABASE_PASSWORD_FILE", database.password_file())
-        .spawn()
-        .unwrap();
-    Killed(child)
+const REASON: &str = "The invented service does not answer: check that it runs.";
+const CAUSE: &str = "invented cause, with an invented-secret and /an/invented/path";
+
+/// Always fails. Three tries.
+#[derive(Serialize, Deserialize)]
+struct Failing;
+
+impl Job for Failing {
+    const NAME: &'static str = "failing";
+    const QUEUE: Queue = Queue::Outside;
+    const RETRIES: &'static [Duration] = &[Duration::from_secs(1), Duration::from_secs(1)];
+
+    async fn batch(&mut self, app: &App) -> Result<Batch, Failure> {
+        begin(app).await?;
+        Err(Failure::new(REASON, CAUSE))
+    }
 }
 
-#[tokio::test]
-async fn a_killed_job_is_taken_back() {
+/// Fails, and is tried again only much later.
+#[derive(Serialize, Deserialize)]
+struct Patient;
+
+impl Job for Patient {
+    const NAME: &'static str = "patient";
+    const QUEUE: Queue = Queue::Outside;
+
+    async fn batch(&mut self, app: &App) -> Result<Batch, Failure> {
+        begin(app).await?;
+        Err(Failure::new(REASON, CAUSE))
+    }
+}
+
+/// Computes without ever awaiting, a second per batch, without end.
+#[derive(Serialize, Deserialize)]
+struct Heavy;
+
+impl Job for Heavy {
+    const NAME: &'static str = "heavy";
+    const QUEUE: Queue = Queue::Heavy;
+
+    async fn batch(&mut self, app: &App) -> Result<Batch, Failure> {
+        begin(app).await?;
+        let started = Instant::now();
+        while started.elapsed() < Duration::from_secs(1) {
+            std::hint::spin_loop();
+        }
+        Ok(Batch::More {
+            done: 0,
+            total: None,
+        })
+    }
+}
+
+fn parts() -> Vec<Part> {
+    let mut parts = parts::all();
+    parts.push(Part {
+        jobs: vec![
+            Kind::of::<Counting>(),
+            Kind::of::<Failing>(),
+            Kind::of::<Patient>(),
+            Kind::of::<Heavy>(),
+        ],
+        ..Part::default()
+    });
+    parts
+}
+
+/// Not a test: the server with the jobs of this file, as a process that a test can kill. It does what
+/// `main.rs` does.
+#[test]
+#[ignore = "started by other tests"]
+fn process_with_jobs() {
+    let config = Config::read(|name| std::env::var_os(name))
+        .unwrap_or_else(|wrong| panic!("wrong variables: {wrong:?}"));
+    let telemetry = telemetry::Telemetry::start(&config.telemetry);
+    let runtime = Runtime::new().unwrap();
+    runtime.block_on(async {
+        let mut terminate = signal(SignalKind::terminate()).unwrap();
+        let server = Server::start(config, parts(), Arc::new(Invented))
+            .await
+            .unwrap_or_else(|error| panic!("{error}"));
+        server
+            .serve(async move {
+                terminate.recv().await;
+            })
+            .await;
+    });
+    telemetry.stop();
+    runtime.shutdown_background();
+}
+
+fn process(database: &Database) -> Program {
+    let mut program = Command::new(std::env::current_exe().unwrap());
+    program.args(["--ignored", "--exact", "process_with_jobs", "--nocapture"]);
+    Program::start_as(program, database, &[])
+}
+
+/// The same in this program.
+struct Running {
+    address: SocketAddr,
+    stop: oneshot::Sender<()>,
+    serving: JoinHandle<()>,
+}
+
+impl Running {
+    async fn start(database: &Database) -> Running {
+        let config = Config {
+            listen: SocketAddr::from(([127, 0, 0, 1], 0)),
+            database: database.options(),
+            telemetry: Telemetry {
+                level: LevelFilter::OFF,
+                collector: None,
+            },
+        };
+        let server = Server::start(config, parts(), Arc::new(Invented))
+            .await
+            .unwrap_or_else(|error| panic!("{error}"));
+        let address = server.address();
+        let (stop, stopped) = oneshot::channel();
+        let serving = tokio::spawn(server.serve(async {
+            let _ = stopped.await;
+        }));
+        Running {
+            address,
+            stop,
+            serving,
+        }
+    }
+
+    async fn stop(self) {
+        self.stop.send(()).unwrap();
+        self.serving.await.unwrap();
+    }
+}
+
+/// An empty database with the tables of the jobs, and a pool for the test itself.
+async fn database() -> (Database, PgPool) {
     let database = Database::empty().await;
     let pool = PgPool::connect_with(database.options()).await.unwrap();
-    PostgresStorage::setup(&pool).await.unwrap();
-    sqlx::raw_sql(
-        "create table begun (batch bigint); create table kept (batch bigint primary key);",
-    )
-    .execute(&pool)
-    .await
-    .unwrap();
-    let mut queue = PostgresStorage::<u32>::new(&pool)
-        .with_config(apalis_postgres::Config::default().queue("trial"));
-    queue.push(0).await.unwrap();
-
-    let first = process(&database);
-    // In the middle of the third batch.
-    wait(&pool, "select count(*) >= 3 from begun").await;
-    drop(first);
-    let killed = Instant::now();
-
-    let _second = process(&database);
-    wait(&pool, "select count(*) >= 4 from begun").await;
-    // Straight to the output: what `println!` says is kept from it when a test passes.
-    writeln!(
-        std::io::stderr(),
-        "taken back {:?} after the kill",
-        killed.elapsed()
-    )
-    .unwrap();
-    wait(&pool, "select status = 'Done' from apalis.jobs").await;
-
-    let begun: Vec<i64> = sqlx::query_scalar("select batch from begun order by batch")
-        .fetch_all(&pool)
-        .await
-        .unwrap();
-    assert_eq!(
-        begun,
-        [0, 1, 2, 2, 3, 4],
-        "only the batch that was cut runs twice"
-    );
+    sqlx::raw_sql(TABLES).execute(&pool).await.unwrap();
+    (database, pool)
 }
 
+async fn ask_for<J: Job + Sync>(pool: &PgPool, job: J) -> String {
+    let mut connection = pool.acquire().await.unwrap();
+    push(&mut connection, &job).await.unwrap().to_string()
+}
+
+async fn count(pool: &PgPool, question: &'static str) -> i64 {
+    sqlx::query_scalar(question).fetch_one(pool).await.unwrap()
+}
+
+async fn begun(pool: &PgPool) -> Vec<i64> {
+    sqlx::query_scalar("select batch from begun order by batch")
+        .fetch_all(pool)
+        .await
+        .unwrap()
+}
+
+/// Waits until the database says yes.
 #[track_caller]
 fn wait<'a>(pool: &'a PgPool, question: &'static str) -> impl Future<Output = ()> + 'a {
-    let caller = std::panic::Location::caller();
+    let caller = Location::caller();
     async move {
         let started = Instant::now();
         while !sqlx::query_scalar::<_, bool>(question)
@@ -138,10 +238,321 @@ fn wait<'a>(pool: &'a PgPool, question: &'static str) -> impl Future<Output = ()
             .unwrap()
         {
             assert!(
-                started.elapsed() < Duration::from_secs(60),
+                started.elapsed() < Duration::from_secs(40),
                 "{caller}: never true: {question}"
             );
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
     }
+}
+
+/// A request by an account of this role.
+async fn request(address: SocketAddr, role: Option<&'static str>, request: String) -> String {
+    tokio::task::spawn_blocking(move || {
+        let role = role.map(|role| format!("{DOOR}: {role}\r\n"));
+        answer(send(address, &request, &role.unwrap_or_default()))
+    })
+    .await
+    .unwrap()
+}
+
+#[track_caller]
+fn is(answer: &str, status: u16) {
+    assert!(
+        answer.starts_with(&format!("HTTP/1.1 {status} ")),
+        "expected {status}, got {answer}"
+    );
+}
+
+async fn listed(address: SocketAddr) -> Vec<Value> {
+    let answer = request(address, Some("admin"), "GET /v1/admin/jobs".to_owned()).await;
+    is(&answer, 200);
+    serde_json::from_str(answer.split("\r\n\r\n").nth(1).unwrap()).unwrap()
+}
+
+/// Straight to the output: what `println!` says is kept from it when a test passes.
+fn say(what: &str) {
+    writeln!(std::io::stderr(), "{what}").unwrap();
+}
+
+/// "How to verify", 1. The process is killed, it has no say in it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_job_killed_in_the_middle_finishes_after_the_restart() {
+    let (database, pool) = database().await;
+    let mut first = process(&database);
+    first.address();
+    let job = Counting {
+        batches: 5,
+        ms: 1000,
+    };
+    ask_for(&pool, job).await;
+    // In the middle of the third batch.
+    wait(&pool, "select count(*) >= 3 from begun").await;
+    drop(first);
+    let killed = Instant::now();
+    assert_eq!(count(&pool, "select count(*) from kept").await, 2);
+
+    let mut second = process(&database);
+    let address = second.address();
+    let jobs = listed(address).await;
+    assert_eq!(jobs.len(), 1, "{jobs:?}");
+    assert_eq!(jobs[0]["done"], 2);
+    assert_eq!(jobs[0]["total"], 5);
+    wait(&pool, "select count(*) >= 4 from begun").await;
+    say(&format!("taken back {:?} after the kill", killed.elapsed()));
+    wait(&pool, "select status = 'Done' from apalis.jobs").await;
+
+    // The finished batches are not done again. The one that was cut is, and is kept once.
+    assert_eq!(begun(&pool).await, [0, 1, 2, 2, 3, 4]);
+    assert_eq!(count(&pool, "select count(*) from kept").await, 5);
+    assert!(listed(address).await.is_empty());
+}
+
+/// "How to verify", 2.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_job_that_always_fails_is_given_up_after_its_retries() {
+    let (database, pool) = database().await;
+    let server = Running::start(&database).await;
+    let id = ask_for(&pool, Failing).await;
+    wait(&pool, "select count(*) >= 3 from begun").await;
+    // The time of two more tries.
+    tokio::time::sleep(Duration::from_secs(4)).await;
+
+    let tries = count(&pool, "select count(*) from begun").await;
+    assert_eq!(tries, 3, "the first try and its two retries");
+    let jobs = listed(server.address).await;
+    assert_eq!(jobs.len(), 1, "{jobs:?}");
+    // The reason is the sentence alone: the cause may hold anything.
+    let expected = serde_json::json!({
+        "id": id, "name": "failing", "queue": "outside", "state": "given_up", "done": 0, "total": null,
+        "attempts": 3, "reason": REASON, "next_try": null,
+    });
+    assert_eq!(jobs[0], expected);
+    server.stop().await;
+}
+
+/// "How to verify", 3. One thread answers the requests here: a job that computes on it would stop them
+/// all. The bound is far from both sides, so that a slow machine does not matter: a request takes a few
+/// milliseconds, and would wait for most of a batch of 1 s.
+#[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+async fn a_heavy_job_does_not_slow_the_requests() {
+    let (database, pool) = database().await;
+    let server = Running::start(&database).await;
+    let address = server.address;
+    let without = measure(address).await;
+    ask_for(&pool, Heavy).await;
+    wait(&pool, "select count(*) >= 1 from begun").await;
+    let before = count(&pool, "select count(*) from begun").await;
+    let with = measure(address).await;
+    let after = count(&pool, "select count(*) from begun").await;
+    say(&format!(
+        "GET /readyz, median and slowest of {REQUESTS}: without a heavy job {without:?}, with it {with:?}"
+    ));
+    assert!(after > before, "the job did not run during the measure");
+    assert!(
+        with.0 < without.0 + Duration::from_millis(250),
+        "without a heavy job {without:?}, with it {with:?}"
+    );
+    server.stop().await;
+}
+
+const REQUESTS: usize = 40;
+
+/// The median and the slowest.
+async fn measure(address: SocketAddr) -> (Duration, Duration) {
+    tokio::task::spawn_blocking(move || {
+        let mut took: Vec<Duration> = (0..REQUESTS)
+            .map(|_| {
+                std::thread::sleep(Duration::from_millis(50));
+                let started = Instant::now();
+                is(&get(address, "/readyz"), 200);
+                started.elapsed()
+            })
+            .collect();
+        took.sort();
+        (took[REQUESTS / 2], took[REQUESTS - 1])
+    })
+    .await
+    .unwrap()
+}
+
+/// "How to verify", 4.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_job_and_the_change_it_is_born_from_exist_together_or_not_at_all() {
+    let (database, pool) = database().await;
+    sqlx::raw_sql("create table change (made integer)")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let server = Running::start(&database).await;
+    let both = "select (select count(*) from change) * 10 + (select count(*) from apalis.jobs)";
+    for (commit, expected) in [(false, 0), (true, 11)] {
+        let mut transaction = pool.begin().await.unwrap();
+        sqlx::query("insert into change values (1)")
+            .execute(&mut *transaction)
+            .await
+            .unwrap();
+        push(&mut transaction, &Counting { batches: 1, ms: 0 })
+            .await
+            .unwrap();
+        if commit {
+            transaction.commit().await.unwrap();
+        } else {
+            transaction.rollback().await.unwrap();
+        }
+        let exist = count(&pool, both).await;
+        assert_eq!(exist, expected, "changes * 10 + jobs, committed: {commit}");
+    }
+    wait(&pool, "select status = 'Done' from apalis.jobs").await;
+    server.stop().await;
+}
+
+/// "How to verify", 5.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_listener_cannot_list_retry_nor_cancel() {
+    let (database, pool) = database().await;
+    let server = Running::start(&database).await;
+    let id = ask_for(&pool, Patient).await;
+    wait(
+        &pool,
+        "select coalesce(bool_and(status = 'Failed'), false) from apalis.jobs",
+    )
+    .await;
+    let state = "select status || attempts || run_at from apalis.jobs";
+    let before: String = sqlx::query_scalar(state).fetch_one(&pool).await.unwrap();
+    for asked in [
+        "GET /v1/admin/jobs".to_owned(),
+        format!("POST /v1/admin/jobs/{id}/retry"),
+        format!("POST /v1/admin/jobs/{id}/cancel"),
+    ] {
+        let answer = request(server.address, Some("listener"), asked.clone()).await;
+        is(&answer, 403);
+        assert!(answer.contains("not_allowed"), "{asked}: {answer}");
+        is(&request(server.address, None, asked).await, 401);
+    }
+    let after: String = sqlx::query_scalar(state).fetch_one(&pool).await.unwrap();
+    assert_eq!(before, after, "the job was touched");
+    server.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_admin_retries_and_cancels() {
+    let (database, pool) = database().await;
+    let server = Running::start(&database).await;
+    let address = server.address;
+    let post = async |id: &str, what: &str| {
+        let asked = format!("POST /v1/admin/jobs/{id}/{what}");
+        request(address, Some("admin"), asked).await
+    };
+
+    // One that waits for its next try, in a minute.
+    let id = ask_for(&pool, Patient).await;
+    wait(&pool, "select status = 'Failed' from apalis.jobs").await;
+    let jobs = listed(address).await;
+    assert_eq!(jobs[0]["state"], "waiting", "{jobs:?}");
+    assert_eq!(jobs[0]["reason"], REASON);
+    assert!(jobs[0]["next_try"].is_i64(), "{jobs:?}");
+    is(&post(&id, "retry").await, 204);
+    wait(&pool, "select count(*) = 2 from begun").await;
+    wait(&pool, "select status = 'Failed' from apalis.jobs").await;
+    is(&post(&id, "cancel").await, 204);
+    assert!(listed(address).await.is_empty());
+    is(&post(&id, "retry").await, 404);
+
+    // One that runs: it stops after its current batch.
+    sqlx::query("truncate begun").execute(&pool).await.unwrap();
+    let job = Counting {
+        batches: 60,
+        ms: 500,
+    };
+    let id = ask_for(&pool, job).await;
+    wait(&pool, "select count(*) = 1 from begun").await;
+    assert_eq!(listed(address).await[0]["state"], "running");
+    is(&post(&id, "retry").await, 404);
+    is(&post(&id, "cancel").await, 204);
+    wait(&pool, "select bool_and(status = 'Killed') from apalis.jobs").await;
+    let kept = count(&pool, "select count(*) from kept").await;
+    assert_eq!(count(&pool, "select count(*) from begun").await, kept);
+    assert!(listed(address).await.is_empty());
+
+    let unknown = "00000000-0000-7000-8000-000000000000";
+    is(&post(unknown, "cancel").await, 404);
+    is(&post("invented", "cancel").await, 400);
+    server.stop().await;
+}
+
+/// The real signal. The current batch ends, the others wait for the next start, which does not wait for
+/// the missed heartbeats.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stop_finishes_the_current_batch_and_the_next_start_goes_on_at_once() {
+    let (database, pool) = database().await;
+    let mut first = process(&database);
+    first.address();
+    let job = Counting {
+        batches: 4,
+        ms: 1500,
+    };
+    ask_for(&pool, job).await;
+    wait(&pool, "select count(*) >= 2 from begun").await;
+    first.terminate();
+    let (status, said) = first.end();
+    assert!(status.success(), "{said}");
+    assert_eq!(count(&pool, "select count(*) from kept").await, 2, "{said}");
+    let left: (String, i32) = sqlx::query_as("select status, attempts from apalis.jobs")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(left, ("Pending".to_owned(), 0), "a stop is not a failure");
+
+    let mut second = process(&database);
+    second.address();
+    let started = Instant::now();
+    wait(&pool, "select count(*) >= 3 from begun").await;
+    let took = started.elapsed();
+    assert!(took < Duration::from_secs(8), "{took:?}");
+    wait(&pool, "select status = 'Done' from apalis.jobs").await;
+    assert_eq!(begun(&pool).await, [0, 1, 2, 3], "no batch ran twice");
+}
+
+/// A batch longer than what a stop leaves is cut, like a kill, and the server is gone within 10 s.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_batch_that_does_not_end_does_not_hold_the_stop_past_10_s() {
+    let (database, pool) = database().await;
+    let mut server = process(&database);
+    server.address();
+    let job = Counting {
+        batches: 2,
+        ms: 60_000,
+    };
+    ask_for(&pool, job).await;
+    wait(&pool, "select count(*) = 1 from begun").await;
+    let asked = Instant::now();
+    server.terminate();
+    let (status, said) = server.end();
+    let took = asked.elapsed();
+    assert!(status.success(), "{said}");
+    assert!(took > Duration::from_secs(5), "no time to finish: {took:?}");
+    assert!(took < Duration::from_secs(10), "{took:?}");
+    assert_eq!(count(&pool, "select count(*) from kept").await, 0);
+    wait(&pool, "select status = 'Pending' from apalis.jobs").await;
+}
+
+/// The queue has its own migrations: a newer one is also a newer server.
+#[tokio::test]
+async fn a_server_older_than_its_queue_refuses_to_start() {
+    let database = Database::empty().await;
+    let mut first = Program::start(&database, &[]);
+    first.address();
+    drop(first);
+    sqlx::query(
+        "insert into apalis._sqlx_migrations (version, description, success, checksum, execution_time)
+         values (20990101000000, 'invented', true, '', 0)",
+    )
+    .execute(&mut database.connect().await)
+    .await
+    .unwrap();
+    let (status, said) = Program::start(&database, &[]).end();
+    assert!(!status.success(), "it started:\n{said}");
+    assert!(said.contains("older than its database"), "{said}");
+    assert!(said.contains("20990101000000"), "{said}");
 }

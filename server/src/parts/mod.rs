@@ -1,5 +1,5 @@
-//! The parts of the server. Each has its module, with its routes and its migrations; a new one is added
-//! to `all`.
+//! The parts of the server. Each has its module, with its routes, its migrations and its jobs; a new one
+//! is added to `all`.
 
 pub mod jobs;
 pub mod library;
@@ -24,6 +24,8 @@ pub struct Part {
     /// Closed until each says who may call it, see `access`.
     pub routes: OpenApiRouter<App>,
     pub migrations: Vec<Migration>,
+    /// The background jobs it can run, see `jobs::Job`.
+    pub jobs: Vec<jobs::Kind>,
 }
 
 pub fn all() -> Vec<Part> {
