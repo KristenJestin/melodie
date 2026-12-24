@@ -44,7 +44,10 @@ for (const [name, open, slot] of popups) {
 }
 
 test("a menu closes faster than it opens, and grows from its button", async ({ page }) => {
-  await shown(page, "Menu").getByRole("button").click()
+  const button = shown(page, "Menu").getByRole("button")
+  // With room under it: at the bottom of the window, the menu opens above its button.
+  await button.evaluate((one) => one.scrollIntoView({ block: "center" }))
+  await button.click()
   const content = page.locator("[data-slot=menu-content]")
   await expect(content).toBeVisible()
   const timing = await content.evaluate((one) => {

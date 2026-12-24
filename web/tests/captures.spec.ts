@@ -151,15 +151,19 @@ for (const theme of ["light", "dark"] as const) {
       await table.locator("tbody tr").nth(3).hover()
       await page.waitForTimeout(500)
       await table.screenshot({ path: file(theme, "table-hover") })
+      // The page is taken, not the element: Playwright waits for an element to stop before it takes it.
+      const box = (await table.boundingBox())!
+      const moving = (name: string) => page.screenshot({ path: file(theme, name), clip: box })
       await last(page, "settle", 1500)
       await last(page, "fade", 1500)
       await table.getByRole("button", { name: "Trier par titre" }).click()
       await page.waitForTimeout(150)
-      await table.screenshot({ path: file(theme, "table-sorting") })
+      await moving("table-sorting")
       await page.waitForTimeout(1600)
       await table.getByRole("button", { name: "Retirer Marée haute" }).click()
       await page.waitForTimeout(150)
-      await table.screenshot({ path: file(theme, "table-removing") })
+      expect((await table.boundingBox())!.height, "the frame is still closing").toBeGreaterThan(box.height - 52)
+      await moving("table-removing")
     })
 
     test("the title of the page, large, on its way and small", async ({ page }) => {
