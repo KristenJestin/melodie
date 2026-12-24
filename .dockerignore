@@ -2,6 +2,7 @@
 *
 !Cargo.toml
 !Cargo.lock
+!android/bindings
 !core
 !desktop
 !server
