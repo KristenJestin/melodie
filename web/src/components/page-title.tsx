@@ -17,12 +17,20 @@ export const PageTitle = (props: { title: string; text?: string; children?: JSX.
       // Without room for both, the actions go under the title and only the title stays.
       const room = parseFloat(getComputedStyle(bar).width)
       head.toggleAttribute("data-tight", !!actions && head.parentElement!.clientWidth < room)
+      const text = head.querySelector<HTMLElement>(".page-title-more")
       const box = head.hasAttribute("data-tight") ? words : head
       const slack = Math.max(0, box.offsetHeight - bar.offsetHeight)
       // How far it has gone, from 0 to 1. With "reduce motion" it is large or small, nothing between.
       const gone = slack ? Math.min(1, main.scrollTop / slack) : 1
       head.style.setProperty("--slack", `${slack}px`)
-      head.style.setProperty("--drop", `${box.offsetHeight - bar.offsetHeight / 2 - (title.offsetTop + title.offsetHeight / 2)}px`)
+      const drop = box.offsetHeight - bar.offsetHeight / 2 - (title.offsetTop + title.offsetHeight / 2)
+      head.style.setProperty("--drop", `${drop}px`)
+      if (text) {
+        // The title comes down on its text, by `drop` less what it loses as it shrinks by a third: the text is gone when
+        // they touch, however many lines it has.
+        const between = text.offsetTop - title.offsetTop - title.offsetHeight
+        head.style.setProperty("--fade", String((drop - title.offsetHeight / 6) / between))
+      }
       head.style.setProperty("--gone", String(still() ? Math.floor(gone) : gone))
     }
     const resized = new ResizeObserver(follow)

@@ -71,6 +71,6 @@
     scale: calc(1 - var(--gone, 0) / 3);
   }
   .page-title-more {
-    opacity: calc(1 - 2.2 * var(--gone, 0));
+    opacity: calc(1 - var(--fade, 1) * var(--gone, 0));
   }
 }
