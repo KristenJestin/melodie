@@ -66,12 +66,12 @@ async fn json(Json(_): Json<Vec<u8>>) {}
 
 #[utoipa::path(get, path = "/v1/failing", security(()), responses((status = 200)))]
 async fn failing() -> (StatusCode, &'static str) {
-    (StatusCode::INTERNAL_SERVER_ERROR, "an invented cause")
+    (StatusCode::INTERNAL_SERVER_ERROR, "an invented failure")
 }
 
 #[utoipa::path(get, path = "/v1/panicking", security(()), responses((status = 200)))]
 async fn panicking() {
-    panic!("an invented cause")
+    panic!("an invented panic")
 }
 
 #[utoipa::path(get, path = "/v1/open", security(()), responses((status = 200)))]
@@ -264,26 +264,28 @@ async fn a_request_that_cannot_be_read_is_invalid() {
 
 #[tokio::test]
 async fn a_failure_is_internal_and_its_cause_is_in_the_log_only() {
+    // For the whole program: one of this test alone would miss what another test logs first from the same
+    // place.
     let log = Log::default();
     let kept = log.clone();
     let lines = tracing_subscriber::fmt()
         .with_writer(move || kept.clone())
         .finish();
-    let _here = tracing::subscriber::set_default(lines);
+    tracing::subscriber::set_global_default(lines).unwrap();
     let server = server(part(), Arc::new(Invented));
-    for route in ["/v1/failing", "/v1/panicking"] {
+    for (route, cause) in [
+        ("/v1/failing", "an invented failure"),
+        ("/v1/panicking", "an invented panic"),
+    ] {
         let answer = ask(&server, from(None, "GET", route)).await;
         answer.is_problem(500, "internal");
         assert!(!answer.body.contains("invented"), "{}", answer.body);
-        let said = String::from_utf8(std::mem::take(&mut *log.0.lock().unwrap())).unwrap();
-        assert!(
-            said.contains("an invented cause"),
-            "{route}, in the log: {said}"
-        );
+        let said = String::from_utf8(log.0.lock().unwrap().clone()).unwrap();
+        assert!(said.contains(cause), "{route}, in the log: {said}");
     }
 }
 
-/// The log of one test.
+/// The log of this program.
 #[derive(Clone, Default)]
 struct Log(Arc<Mutex<Vec<u8>>>);
 
