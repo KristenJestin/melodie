@@ -446,7 +446,6 @@ pub fn synced_text(synced_at: Option<u64>, now: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::os::unix::fs::PermissionsExt;
 
     const PASSWORD: &str = "correct horse battery";
 
@@ -594,29 +593,15 @@ mod tests {
     }
 
     /// A stand-in for `melodie`: keeps its arguments and its input beside it, says `stderr`,
-    /// exits `code`. One script, written once and linked from each test's folder: a file being
-    /// written while another test forks cannot be run ("text file busy").
+    /// exits `code`.
     fn stand_in(dir: &Path, code: i32, stderr: &str) -> std::path::PathBuf {
-        static SCRIPT: std::sync::OnceLock<tempfile::TempDir> = std::sync::OnceLock::new();
-        let shared = SCRIPT.get_or_init(|| {
-            let d = tempfile::tempdir().unwrap();
-            let p = d.path().join("melodie");
-            std::fs::write(
-                &p,
-                "#!/bin/sh\nd=$(dirname \"$0\")\nprintf '%s\\n' \"$@\" > \"$d/args\"\n\
-                 cat > \"$d/input\"\ncat \"$d/stderr\" >&2\nexit $(cat \"$d/code\")\n",
-            )
-            .unwrap();
-            std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
-            d
-        });
         std::fs::write(dir.join("code"), code.to_string()).unwrap();
         std::fs::write(dir.join("stderr"), format!("{stderr}\n")).unwrap();
-        let p = dir.join("melodie");
-        if !p.exists() {
-            std::os::unix::fs::symlink(shared.path().join("melodie"), &p).unwrap();
-        }
-        p
+        crate::stand_in::melodie(
+            dir,
+            "#!/bin/sh\nd=$(dirname \"$0\")\nprintf '%s\\n' \"$@\" > \"$d/args\"\n\
+             cat > \"$d/input\"\ncat \"$d/stderr\" >&2\nexit $(cat \"$d/code\")\n",
+        )
     }
 
     #[test]
