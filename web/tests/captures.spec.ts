@@ -2,6 +2,8 @@
 import type { Locator, Page } from "@playwright/test"
 import { expect, last, shown, test } from "./page"
 
+// High enough for the whole page: nothing scrolls under the pointer.
+const whole = { width: 1280, height: 2800 }
 const file = (theme: string, name: string) => `captures/${theme}/${name}.png`
 
 /** One image of the same element in several states, each under its name. */
@@ -88,7 +90,7 @@ for (const theme of ["light", "dark"] as const) {
     })
 
     test("the tooltips, and an icon that is on", async ({ page }) => {
-      await centre(shown(page, "Tooltip"))
+      await page.setViewportSize(whole)
       const beside = async () => {
         const box = (await shown(page, "Tooltip").boundingBox())!
         return page.screenshot({ clip: { x: box.x - 60, y: box.y, width: 460, height: box.height } })
@@ -120,6 +122,7 @@ for (const theme of ["light", "dark"] as const) {
     })
 
     test("a slider under the pointer and focused", async ({ page }) => {
+      await page.setViewportSize(whole)
       const states: [string, Buffer][] = []
       for (const name of ["Position dans le morceau", "Volume"]) {
         const slider = shown(page, "Slider").locator("[data-slot=slider]").filter({ has: page.getByRole("slider", { name }) }).first()
@@ -137,7 +140,7 @@ for (const theme of ["light", "dark"] as const) {
 
     test("a row under the pointer, and rows on their way", async ({ page }) => {
       const table = shown(page, "Table")
-      await centre(table)
+      await page.setViewportSize(whole)
       await table.locator("tbody tr").nth(3).hover()
       await page.waitForTimeout(500)
       await table.screenshot({ path: file(theme, "table-hover") })
