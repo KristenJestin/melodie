@@ -32,7 +32,7 @@ export const Toaster = () => (
         <Show when={icons[item.type as keyof typeof icons]}>{(icon) => <Icon of={icon().of} class={icon().class} />}</Show>
         <Show when={item.type === "loading"}><Mark state="wait" word={w.waiting} size={16} /></Show>
         <div class="min-w-0 flex-1">
-          <ToastPrimitive.ToastTitle class="text-body font-medium"><span innerHTML={String(item.title)} /></ToastPrimitive.ToastTitle>
+          <ToastPrimitive.ToastTitle class="text-body font-medium" />
           <ToastPrimitive.ToastDescription class="text-body text-muted-foreground" />
         </div>
         <ToastPrimitive.ToastAction render={(part) => <Button {...part} size="small" />} />

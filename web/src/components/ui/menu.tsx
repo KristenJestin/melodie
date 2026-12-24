@@ -14,7 +14,6 @@ const MenuTrigger = (props: Classed<ComponentProps<typeof MenuPrimitive.MenuTrig
 const MenuContent = (props: Classed<ComponentProps<typeof MenuPrimitive.MenuContent>>) => (
   <MenuPrimitive.MenuContent
     align="start"
-    finalFocus="none"
     {...props}
     class={cn(
       "pop z-50 max-h-(--available-height) min-w-menu overflow-x-hidden overflow-y-auto rounded-lg border border-edge bg-popover bg-clip-padding p-4 text-popover-foreground shadow-popup outline-none",

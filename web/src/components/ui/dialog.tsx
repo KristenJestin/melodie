@@ -36,7 +36,6 @@ const DialogContent = (props: Classed<ComponentProps<typeof DialogPrimitive.Dial
       <DialogPrimitive.DialogBackdrop class="fade fixed inset-0 isolate z-50 bg-scrim" />
       <DialogPrimitive.DialogContent
         ref={fromOpener}
-        finalFocus="none"
         {...rest}
         class={cn(
           "pop pop-large fixed inset-0 z-50 m-auto grid h-fit max-h-[calc(100%-var(--space-32))] w-[calc(100%-var(--space-32))] max-w-dialog gap-16 overflow-y-auto rounded-xl border border-edge bg-popover bg-clip-padding p-16 text-popover-foreground outline-none",

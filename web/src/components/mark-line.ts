@@ -52,7 +52,7 @@ export function pose(state: MarkState, t = 0, p = 0): Pose {
   if (state === "wait") {
     // a swell runs along the line, the pink with it: 1.4 s a turn
     const at = mix(-0.25, 1.25, (t * 0.72) % 1)
-    gain = (u) => 0.16 + 0.8 * bell(u, at, 0.24)
+    gain = (u) => 0.16 + 0.92 * bell(u, at, 0.24)
     spans = [[0, 1, "ink"], [at - 0.17, at + 0.17, "pink"]]
   } else if (state === "progress") {
     spans = [[0, 1, "faint"], [0, p, "pink"]]
@@ -67,7 +67,7 @@ export function pose(state: MarkState, t = 0, p = 0): Pose {
     gain = (u) => 1 + 0.2 * bell(u, at, 0.16)
   } else if (state === "lost") {
     // the line falls flat in 0.8 s, then a faint pulse passes every 5.7 s
-    flat = ease(t / 0.6)
+    flat = ease(t / 0.8)
     spans = [[0, 1, "ink", mix(1, 0.45, flat)]]
   }
   const pulse = ((t * 0.3) % 1.7) - 0.1

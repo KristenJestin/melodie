@@ -4,10 +4,15 @@
 /* A menu, a tooltip: it comes out of what opened it, and closes faster than it opens. */
 @utility pop {
   transform-origin: var(--transform-origin);
-  animation: pop-in var(--duration-hover) var(--ease-out);
+  transition: opacity var(--duration-hover) var(--ease-out), scale var(--duration-hover) var(--ease-out), translate var(--duration-hover) var(--ease-out);
 
+  &[data-starting-style],
   &[data-ending-style] {
-    animation: pop-out var(--duration-hover) var(--ease-out) forwards;
+    opacity: 0;
+    scale: 0.95;
+  }
+  &[data-ending-style] {
+    transition-duration: var(--duration-answer);
   }
   &[data-side="top"]:is([data-starting-style], [data-ending-style]) {
     translate: 0 var(--space-8);
@@ -20,23 +25,6 @@
   }
   &[data-side="right"]:is([data-starting-style], [data-ending-style]) {
     translate: calc(-1 * var(--space-8)) 0;
-  }
-}
-
-@keyframes pop-in {
-  from {
-    opacity: 0;
-    scale: 0.95;
-  }
-}
-@keyframes pop-out {
-  from {
-    opacity: 1;
-    scale: 1;
-  }
-  to {
-    opacity: 0;
-    scale: 0.95;
   }
 }
 

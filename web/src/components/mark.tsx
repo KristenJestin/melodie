@@ -104,7 +104,7 @@ function draw(svg: SVGSVGElement, size: () => number, onBegin: () => void) {
   function set(next: MarkState) {
     asked = undefined
     // Out of the screen nothing was drawn since: there is no line to start from.
-    from = visible ? undefined : line
+    from = visible ? line : undefined
     state = next
     since = performance.now()
     onBegin()
