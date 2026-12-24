@@ -30,6 +30,7 @@ Mélodie's server in 2.7.
 |---|---|
 | [docs/product.md](docs/product.md) | what Mélodie is, its parts, what it does not do |
 | [docs/server-protocol.md](docs/server-protocol.md) | the contract between the server and its clients |
+| [docs/server-install.md](docs/server-install.md) | how the server is installed; CI follows it line by line |
 | [docs/design-system.md](docs/design-system.md) | the look, the components, motion, on the three surfaces |
 | [docs/reference.md](docs/reference.md), [docs/events.md](docs/events.md) | the command line, the socket and its events |
 | the branch `design/web-prototype` | the accepted look of the web pages; frozen, never deleted |
@@ -49,6 +50,7 @@ repository; nothing of it lives here.
 | `desktop/player/` | the daemon and the command line, the program `melodie` | `melodie-desktop-player` |
 | `desktop/window/` | the window (GPUI) | `melodie-desktop` |
 | `server/` | the server: one module per part in `server/src/parts/`, with its routes and its migrations; `openapi.json` is generated | `melodie-server` |
+| `Dockerfile`, `deploy/` | the server's image, the compose file that starts it, their checks | |
 | `design/` | the values of the look, and the script that writes them for each surface | |
 | `docs/` | the pages above | |
 | `tools/`, `dist/`, `.github/` | checks, packaging, install, CI | |
@@ -228,12 +230,16 @@ Nobody edits a version: `Cargo.toml` stays at `0.0.0` and the version comes from
   the version semantic-release would release if `dev` were merged into `main` now, numbered by the run
   (`tools/beta-version.sh`); the patch after the last release when it would release nothing. Only the
   newest exists.
+- **The server's image**, `ghcr.io/kristenjestin/melodie-server`, comes after the desktop in both, with the same
+  version (`image.yml`): its failure never holds a beta or a release of the desktop. It is checked, pushed, pulled
+  without an account and started; only then does `beta` or `latest` move to it. The images of past betas stay.
 - **After `2.0.0`, one minor per milestone** (2.1, 2.2…), from its `feat` commits. A released version is
   never replaced: its tag, its notes and its files stay.
 - **An old version is corrected on its own line**, `stable/X.Y`, made only when a fix must reach it:
   - The maintainer makes `stable/1.0` from the tag `v1.0.1`, protected like `dev` (squash only, the same
     required checks). A line made from a version older than 2.0.0 first receives, by a `ci(repo)` pull
-    request, today's `.releaserc.json`, `tools/branch-guard.sh` and the workflow `release.yml`, and the
+    request, today's `.releaserc.json`, `tools/branch-guard.sh` and the workflow `release.yml` without its
+    job `image` (1.x has no server, and a job that calls a missing file stops the whole workflow), and the
     `ci.yml` of the commit `b71fac8`, the last to build whole, which the folders of 1.x need: GitHub and
     semantic-release read those of the line.
   - A fix is a pull request into the line. Its merge runs `release.yml`, which publishes `v1.0.2`, never

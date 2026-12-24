@@ -35,6 +35,7 @@ jobs:
       contents: write
     outputs:
       tag: ${{ steps.tag.outputs.tag }}
+      version: ${{ steps.tag.outputs.version }}
     steps:
       - uses: actions/checkout@v4
         timeout-minutes: 5
@@ -67,6 +68,7 @@ jobs:
         run: |
           tag=$(git tag --points-at HEAD --list 'v*' | grep -vxFf "$RUNNER_TEMP/tags-before" | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -n 1 || true)
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "version=${tag#v}" >> "$GITHUB_OUTPUT"
 
   # The programs, built from the tag on Linux x86_64, on the Ubuntu 24.04 (glibc 2.39) that the
   # README names. No tag, nothing built. The compile only reads the repository; what it makes goes
@@ -128,3 +130,16 @@ jobs:
           cd "$RUNNER_TEMP/dist"
           gh release upload "$TAG" melodie-*.tar.gz melodie-*.tar.gz.sha256 --clobber
           gh cache delete "release-archive-$GITHUB_RUN_ID"
+
+  # The image of the server, last: when it fails, the desktop is already released. `latest` is the newest
+  # release of `main`; a stable line never takes it.
+  image:
+    needs: [tag, attach]
+    permissions:
+      contents: read
+      packages: write
+    uses: ./.github/workflows/image.yml
+    with:
+      version: ${{ needs.tag.outputs.version }}
+      publish: true
+      moving: ${{ github.ref == 'refs/heads/main' && 'latest' || '' }}
