@@ -14,58 +14,45 @@ jobs:
       fail-fast: false
       matrix:
         runner: [ubuntu-24.04, ubuntu-24.04-arm]
-        copy: [1, 2, 3, 4, 5, 6]
+        copy: [1, 2, 3, 4, 5, 6, 7, 8]
     runs-on: ${{ matrix.runner }}
     steps:
-      - name: The machine as it is given
-        if: always()
+      # The kernel writes down every program that asks for the port 443, from here to the end.
+      - name: Watch the port
+        timeout-minutes: 2
+        run: |
+          sudo bash -euc '
+            cd /sys/kernel/tracing
+            echo "p:asks inet_csk_get_port port=\$arg2:u16" >> kprobe_events
+            echo "r:answer inet_csk_get_port ret=\$retval:s32" >> kprobe_events
+            echo "port == 443" > events/kprobes/asks/filter
+            echo "ret != 0" > events/kprobes/answer/filter
+            echo 1 > events/kprobes/asks/enable
+            echo 1 > events/kprobes/answer/enable
+          '
+          sysctl net.ipv4.ip_local_port_range
+          sudo ss -Htanp 'sport = :443'
+      - uses: actions/checkout@v4
         timeout-minutes: 5
+        with:
+          persist-credentials: false
+      - name: Follow the page again and again
+        timeout-minutes: 25
         run: |
-          uname -r
-          sysctl net.ipv4.ip_local_port_range net.ipv4.ip_unprivileged_port_start net.ipv4.ip_local_reserved_ports
-          grep -rnE 'port_range|unprivileged_port|reserved_ports' /etc/sysctl.conf /etc/sysctl.d /usr/lib/sysctl.d /run/sysctl.d 2> /dev/null || true
-          docker version --format '{{.Server.Version}}'
-          cat /etc/docker/daemon.json || true
-          ss -V
-          echo '--- listening'
-          sudo ss -Hltunp
-          echo '--- every TCP socket'
-          sudo ss -Htanp
-          echo '--- services'
-          systemctl list-units --type=service --state=running --no-legend --plain
-      - name: The local ports given to connections going out
-        if: always()
-        timeout-minutes: 5
-        run: |
-          python3 - <<'END'
-          import socket
-          server = socket.create_server(('127.0.0.1', 0), backlog=512)
-          ports = []
-          for _ in range(20000):
-              client = socket.create_connection(server.getsockname())
-              ports.append(client.getsockname()[1])
-              peer, _ = server.accept()
-              client.close(); peer.close()
-          print('lowest', min(ports), 'highest', max(ports), 'under 1024:', sum(p < 1024 for p in ports), '443:', ports.count(443))
-          END
-      - name: Take the port 443 again and again, with connections going out
-        if: always()
-        timeout-minutes: 15
-        run: |
-          docker pull --quiet caddy:2.11.9-alpine
-          (while true; do sudo ss -Htanp 'sport = :443' | sed "s/^/$(date +%T.%N) /"; sleep 0.1; done) > "$RUNNER_TEMP/seen" &
-          for _ in 1 2 3 4; do (while true; do curl -s -o /dev/null -m 5 https://github.com/robots.txt || true; done) & done
-          refused=0
-          for n in $(seq 100); do
-            if ! docker run --detach --name taker --publish 443:443 caddy:2.11.9-alpine > "$RUNNER_TEMP/out" 2>&1; then
-              refused=$((refused + 1))
-              echo "refused at the try $n"; cat "$RUNNER_TEMP/out"
+          for n in $(seq 12); do
+            if ! deploy/test/page.sh beta > "$RUNNER_TEMP/out" 2>&1; then
+              echo "round $n: failed"
               sudo ss -tanpoe 'sport = :443'
-              sudo ss -Htanp --bound-inactive || true
+              grep -E 'Error|FAILED' "$RUNNER_TEMP/out"
+              exit 1
             fi
-            docker rm --force taker > /dev/null
+            echo "round $n: passed"
+            sudo sed -i /home.arpa/d /etc/hosts
           done
-          echo "refused: $refused of 100"
-          echo '--- seen on 443'
-          grep -v docker "$RUNNER_TEMP/seen" | sort -u -k 6 | head -n 40 || true
-          kill $(jobs -p) || true
+      - name: Who asked for the port 443
+        if: always()
+        timeout-minutes: 2
+        run: |
+          sudo grep -v '^#' /sys/kernel/tracing/trace | tail -n 60
+          echo '--- in all, by program'
+          sudo grep 'asks:' /sys/kernel/tracing/trace | awk '{ sub(/-[0-9]+$/, "", $1); print $1 }' | sort | uniq -c
