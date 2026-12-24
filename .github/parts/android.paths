@@ -1,0 +1,4 @@
+core/
+android/
+# The crate by its own folder too: crates.sh looks for it.
+android/bindings/

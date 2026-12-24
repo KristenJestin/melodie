@@ -1,8 +1,9 @@
 [workspace]
 resolver = "3"
-members = ["core", "desktop/player", "desktop/window", "server"]
-# What a bare `cargo build` makes, the beta and the release with it: the desktop. The server is built
-# by name (`-p melodie-server`), so that its dependencies never add a feature to those of the desktop.
+members = ["android/bindings", "core", "desktop/player", "desktop/window", "server"]
+# What a bare `cargo build` makes, the beta and the release with it: the desktop. The server and the
+# crate of the phone are built by name (`-p melodie-server`), so that their dependencies never add a
+# feature to those of the desktop.
 default-members = ["core", "desktop/player", "desktop/window"]
 
 [workspace.package]

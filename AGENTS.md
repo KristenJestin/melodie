@@ -49,12 +49,13 @@ repository; nothing of it lives here.
 | `desktop/player/` | the daemon and the command line, the program `melodie` | `melodie-desktop-player` |
 | `desktop/window/` | the window (GPUI) | `melodie-desktop` |
 | `web/` | the web application (Solid, Vite, Tailwind), and the page that shows its components | |
+| `android/` | a trial: the core called from Kotlin ([docs/android-trial.md](docs/android-trial.md)); its crate is built when it is named, never by a bare `cargo build` | `melodie-android` |
 | `server/` | the server: one module per part in `server/src/parts/`, with its routes and its migrations; `openapi.json` is generated | `melodie-server` |
 | `design/` | the values of the look, and the script that writes them for each surface | |
 | `docs/` | the pages above | |
 | `tools/`, `dist/`, `.github/` | checks, packaging, install, CI | |
 
-To come, each with its issue: `protocol/`, `android/`.
+To come, with its issue: `protocol/`.
 
 ## Commands
 
