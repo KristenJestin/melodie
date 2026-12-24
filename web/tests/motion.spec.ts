@@ -57,7 +57,7 @@ test("a menu closes faster than it opens, and grows from its button", async ({ p
   })
   expect(timing.opens).toBe(150)
   expect(timing.closes).toBe(100)
-  // The button is 32 wide, and the menu is under it, aligned with its start.
+  // The button is 36 wide, and the menu is under it, aligned with its start.
   expect(timing.origin[0]).toBeLessThan(40)
   expect(timing.origin[1]).toBeLessThan(5)
 })

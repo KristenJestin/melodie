@@ -24,10 +24,23 @@ const buttonVariants = cva(
       size: {
         default: "h-32 gap-6 rounded-lg px-10 text-body",
         small: "h-28 gap-4 rounded-md px-10 text-button-small",
+        // The buttons of a page, under its title.
+        large: "h-36 gap-6 rounded-lg text-body",
         icon: "size-32 rounded-lg",
+        "icon-large": "size-36 rounded-lg",
         "icon-small": "size-28 rounded-md"
+      },
+      tone: {
+        // An icon alone: grey, until it is pointed at or its menu is open.
+        quiet: "text-muted-foreground hover:text-foreground aria-expanded:text-foreground",
+        // An icon that is on.
+        on: "text-primary-line"
       }
     },
+    compoundVariants: [
+      { size: "large", variant: "primary", class: "px-12 narrow:px-16" },
+      { size: "large", variant: ["neutral", "ghost", "destructive"], class: "px-12" }
+    ],
     defaultVariants: { variant: "neutral", size: "default" }
   }
 )
@@ -37,12 +50,12 @@ type ButtonProps = Omit<ComponentProps<typeof ButtonPrimitive.Button>, "class"> 
 /** Solid UI's button. A Promise returned by `onClick` keeps it waiting until it settles: past 400 ms the mark takes the
  *  place of its words, which keep their room. */
 const Button = (props: ButtonProps) => {
-  const rest = omit(props, "class", "variant", "size", "render")
+  const rest = omit(props, "class", "variant", "size", "tone", "render")
   return (
     <ButtonPrimitive.Button
       pendingAnnouncement={w.waiting}
       {...rest}
-      class={cn(buttonVariants({ variant: props.variant, size: props.size }), props.class)}
+      class={cn(buttonVariants({ variant: props.variant, size: props.size, tone: props.tone }), props.class)}
       render={(part, state) => {
         // A button that another part renders, like the one that closes a dialog, keeps that part's slot.
         const slotted = merge(part, {

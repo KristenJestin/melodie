@@ -32,7 +32,7 @@ const w = words({
 export const Menus = () => (
   <Shown name="Menu">
     <Menu>
-      <MenuTrigger aria-label={w.more} render={(part) => <Button {...part} size="icon" />}><Icon of={Ellipsis} /></MenuTrigger>
+      <MenuTrigger aria-label={w.more} render={(part) => <Button {...part} size="icon-large" tone="quiet" />}><Icon of={Ellipsis} /></MenuTrigger>
       <MenuContent>
         <MenuItem><Icon of={Pencil} />{w.rename}</MenuItem>
         <MenuItem><Icon of={ListEnd} />{w.queue}</MenuItem>
@@ -69,7 +69,7 @@ export const Tooltips = () => {
   return (
     <Shown name="Tooltip">
       <div class="flex gap-24">
-        <IconButton icon={Heart} fill={liked()} label={liked() ? w.unlike : w.like} aria-pressed={liked() ? "true" : "false"} class={liked() ? "text-primary-line" : "text-muted-foreground"} onClick={() => void setLiked((on) => !on)} />
+        <IconButton icon={Heart} fill={liked()} label={liked() ? w.unlike : w.like} aria-pressed={liked() ? "true" : "false"} tone={liked() ? "on" : "quiet"} onClick={() => void setLiked((on) => !on)} />
         <For each={["bottom", "left", "right"] as const}>{(side) => <IconButton icon={Ellipsis} label={w.more} side={side} />}</For>
       </div>
     </Shown>

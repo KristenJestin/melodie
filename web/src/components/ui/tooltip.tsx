@@ -17,13 +17,13 @@ export const Tooltip = (props: { text: string; side?: Side; trigger: (part: obje
   </TooltipPrimitive.Tooltip>
 )
 
-/** A button that is an icon: always named, the name shown on hover and on focus. */
+/** A button that is an icon: always named, the name shown on hover and on focus. Grey at rest, unless `tone` is null. */
 export const IconButton = (props: Omit<ButtonProps, "children" | "aria-label" | "size" | "render"> & { icon: IconNode; label: string; fill?: boolean; small?: boolean; side?: Side }) => (
   <Tooltip
     text={props.label}
     side={props.side}
     trigger={(part) => (
-      <Button {...part} variant={props.variant ?? "ghost"} size={props.small ? "icon-small" : "icon"} disabled={props.disabled} onClick={props.onClick} aria-label={props.label} aria-pressed={props["aria-pressed"]} class={props.class}>
+      <Button {...part} variant={props.variant ?? "ghost"} size={props.small ? "icon-small" : "icon"} tone={props.tone === undefined ? "quiet" : props.tone} disabled={props.disabled} onClick={props.onClick} aria-label={props.label} aria-pressed={props["aria-pressed"]} class={props.class}>
         <Icon of={props.icon} fill={props.fill} />
       </Button>
     )}

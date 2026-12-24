@@ -76,7 +76,7 @@ export const Tables = () => {
               <TableRow data-playing={playing() === track.id ? "" : undefined}>
                 <TableCell class="w-full max-w-0">
                   <div class="flex items-center gap-12">
-                    <IconButton icon={Play} fill small label={`${w.play} ${track.title}`} onClick={() => void setPlaying(track.id)} />
+                    <IconButton icon={Play} fill small tone={null} label={`${w.play} ${track.title}`} onClick={() => void setPlaying(track.id)} />
                     <Cover src={track.cover} size={36} />
                     <div class="min-w-0">
                       <div class="flex items-center gap-8">
@@ -89,7 +89,7 @@ export const Tables = () => {
                 </TableCell>
                 <TableCell class="text-muted-foreground max-narrow:hidden">{track.album}</TableCell>
                 <TableCell class="tnum text-end text-muted-foreground">{track.time}</TableCell>
-                <TableCell><IconButton icon={Trash2} small label={`${w.remove} ${track.title}`} class="text-muted-foreground" onClick={() => void setRows((list) => list.filter((other) => other.id !== track.id))} /></TableCell>
+                <TableCell><IconButton icon={Trash2} small label={`${w.remove} ${track.title}`} onClick={() => void setRows((list) => list.filter((other) => other.id !== track.id))} /></TableCell>
               </TableRow>
             )}
           </For>

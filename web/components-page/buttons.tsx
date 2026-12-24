@@ -28,7 +28,10 @@ export const Buttons = () => (
               )}
             </For>
             <Button size="small" disabled={disabled}>{w.neutral}</Button>
-            <Button variant="ghost" size="icon" disabled={disabled} aria-label={w.more}><Icon of={Ellipsis} /></Button>
+            <Button variant="ghost" size="icon" tone="quiet" disabled={disabled} aria-label={w.more}><Icon of={Ellipsis} /></Button>
+            <Button variant="primary" size="large" disabled={disabled}><Icon of={Play} fill />{w.primary}</Button>
+            <Button size="large" disabled={disabled}>{w.neutral}</Button>
+            <Button size="icon-large" tone="quiet" disabled={disabled} aria-label={w.more}><Icon of={Ellipsis} /></Button>
           </div>
         )}
       </For>

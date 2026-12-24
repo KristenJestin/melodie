@@ -30,7 +30,7 @@ export const fromOpener = (dialog: HTMLElement) => {
 }
 
 export const dialogLook =
-  "pop pop-large fixed inset-0 z-50 m-auto grid h-fit max-h-[calc(100%-var(--space-32))] w-[calc(100%-var(--space-32))] max-w-dialog overflow-y-auto rounded-xl border border-edge bg-popover bg-clip-padding p-16 text-popover-foreground outline-none"
+  "pop pop-large fixed inset-0 z-50 m-auto grid h-fit max-h-[calc(100%-var(--space-32))] w-[calc(100%-var(--space-32))] max-w-dialog overflow-y-auto rounded-xl bg-popover p-16 text-popover-foreground outline outline-offset-0 outline-edge"
 
 const DialogContent = (props: Classed<ComponentProps<typeof DialogPrimitive.DialogContent>>) => {
   const rest = omit(props, "children", "class")
