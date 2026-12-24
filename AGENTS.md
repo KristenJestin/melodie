@@ -5,9 +5,10 @@ to this file: there is one contract, not two that drift apart.
 
 ## Project overview
 
-Mélodie is a music player for a Navidrome server (Subsonic / OpenSubsonic API), for Linux
-(Wayland), written in Rust. It started as the `music` module of the maintainer's desktop
-repository and lives here on its own.
+Mélodie is a music product in one repository, written in Rust, with one version for all its parts. Read
+[docs/product.md](docs/product.md) first: what it is becoming, and what it refuses.
+
+**Today** (1.x) it is a player for a Navidrome server (Subsonic / OpenSubsonic API) on Linux (Wayland):
 
 - **A local copy of the library** (SQLite) makes search instant and feeds the mixes. It is
   synchronised in the background; a failed full copy keeps the previous one.
@@ -17,15 +18,37 @@ repository and lives here on its own.
 - **The command line** (`melodie …`) drives everything: login, sync, search, play, queue,
   controls, likes, playlists, mixes. Its `--json` outputs are a contract read by a desktop
   launcher and a voice assistant.
-- **The mixes** are computed locally, following Symfonium's method: a personal mix balancing
-  favourites, familiar tracks and discovery, rediscoveries, and instant mixes from a track,
-  album, artist or genre; artists and albums are spread out; recently skipped tracks are left
-  out. There is no radio, on purpose.
-- **A window** (to come) is one more client of the same daemon and the same local copy:
-  closing it never stops the music.
+- **The mixes** are computed locally, following Symfonium's method. There is no radio, on purpose.
+- **The window** is one more client of the same daemon and the same local copy: closing it never
+  stops the music.
 
-Mélodie is used alone. The maintainer's desktop integration (launcher entries, the player
-card, keys) lives in its own repository; nothing of it lives here.
+**It is gaining** its own server, a web application and an Android one. The 1.x applications go on
+unchanged with their Subsonic server until 2.0.
+
+| Page | What it settles |
+|---|---|
+| [docs/product.md](docs/product.md) | what Mélodie is, its parts, what it does not do |
+| [docs/server-protocol.md](docs/server-protocol.md) | the contract between the server and its clients |
+| [docs/design-system.md](docs/design-system.md) | the look, the components, motion, on the three surfaces |
+| [docs/reference.md](docs/reference.md), [docs/events.md](docs/events.md) | the command line, the socket and its events |
+| the branch `design/web-prototype` | the accepted look of the web pages; frozen, never deleted |
+
+If a page and an issue disagree, the issue wins, and its pull request corrects the page.
+
+The maintainer's desktop integration (launcher entries, the player card, keys) lives in its own
+repository; nothing of it lives here.
+
+### Where things live
+
+| Folder | What | Crate |
+|---|---|---|
+| `crates/melodie-core` | the local copy, sync, search, mixes, playlists, the socket's messages; shared by every application | `melodie-core` |
+| `crates/melodie` | the daemon and the command line | `melodie` |
+| `crates/melodie-desktop` | the window (GPUI) | `melodie-desktop` |
+| `docs/` | the pages above | |
+| `tools/`, `dist/`, `.github/` | checks, packaging, install, CI | |
+
+To come, each with its issue: `protocol/`, `server/`, `web/`, `android/`, `design/`.
 
 ## Commands
 
@@ -70,7 +93,8 @@ git config core.hooksPath .githooks     # once per clone: the commit-msg and pre
 
 **Define success criteria. Loop until verified.**
 
-- Write the test that fails first, see it fail, then make it pass.
+- Write the test that fails first, see it fail **on its own check** (a push of the test alone shows it
+  in CI), then make it pass.
 - "Fix the bug" → a test that reproduces it, then the fix.
 - Every scenario of the issue gets a test named after it. A scenario without a test is a
   defect, not a TODO.
@@ -81,8 +105,11 @@ git config core.hooksPath .githooks     # once per clone: the commit-msg and pre
 - Code, identifiers, comments, docs, issues and commits are in English. The code brought over
   from the maintainer's desktop repository has French comments and messages: translate what you
   touch, not the rest.
-- No tokio, no libdbus: D-Bus and the Secret Service go through `zbus` (pure Rust).
+- No tokio (the server alone is allowed it), no libdbus: D-Bus and the Secret Service go through `zbus` (pure Rust).
 - A comment says why, not what.
+- **A screen is built from the design system's components and its tokens**, never from values written
+  in the screen. What is missing is added to the design system, see `docs/design-system.md`.
+- Every new screen is in French and in English.
 
 ## Secrets (non-negotiable)
 
@@ -120,19 +147,23 @@ git config core.hooksPath .githooks     # once per clone: the commit-msg and pre
 
 | Who | What |
 |---|---|
-| The maintainer | decides what is built, tries each tranche on their machine, and merges what they have not delegated |
-| The lead agent | turns the maintainer's decisions into issues, launches the developing agents, reviews their pull requests, keeps the tracker honest, and never hides a failure |
+| The maintainer | decides what is built, tries each version, says yes to each release |
+| The lead agent | turns the maintainer's decisions into issues, launches the developing agents, checks and merges their pull requests, keeps the tracker honest, and never hides a failure |
 | Developing agents | implement one issue each: the failing test first, then the code, the verification and a pull request; they never merge |
 | CI | `verify`, `commit-messages` and `shape` on every pull request |
 
 ### The tracker
 
-- **Issues are the tickets, and a ticket stands alone.** It holds the what, the where, the "how
-  to verify" and the base branch, with no local path. If it lacks one of them, ask rather than
-  guess.
-- The plan is cut into **tranches**, labels `tranche:1`, `tranche:2`…, beside `type:*` and
-  `area:*`. A tranche ends on something the maintainer can use, and they accept it on their
-  machine.
+- **Issues are the tickets, and a ticket stands alone**, in English, with no local path: the what,
+  the where, the "how to verify" (each line with its test or its proof), what it waits for and the
+  base branch. If one is missing, ask rather than guess.
+- **One issue = one behaviour = one readable pull request.** What is supposed and not proven is
+  written as such. A product decision is taken before the issue starts, not inside it.
+- **One milestone per version**, `vX.Y - Title`, one novelty each. Its description says what the
+  maintainer must be able to do for it to be accepted. `Feedback` has no version and never closes: it holds the
+  maintainer's remarks and the bugs, each shipped with the next release.
+- Every issue has its milestone, a `type:*` and an `area:*` label from its creation. `Waits on` names the
+  issues that come first.
 - **`dev` is the integration branch** and the default branch: a branch starts from
   `origin/dev` and its pull request targets it. `main` holds released versions.
 
@@ -141,17 +172,22 @@ git config core.hooksPath .githooks     # once per clone: the commit-msg and pre
 - **Never commit, merge, rebase, push or force-push on `main` or `dev` directly.** If you are
   on one of these branches, create a branch first (`feat/<n>-<topic>`, `fix/<n>-<topic>`). The
   `pre-commit` hook refuses it.
+- **Open the pull request as a draft early**: CI is where the code is compiled. A pull request in
+  conflict has no CI: take `dev` again.
 - Never rewrite published history. No `--no-verify`.
 - One commit = one intent. No `wip` commits. Don't mix formatting and logic in one commit.
 - Commits use the Git user configured on the machine.
 - The subject is `<type>(<scope>): <subject>`: the **scope is required**, the subject is 72
-  characters at most, starts lowercase, has no final period, and the type is one of feat, fix,
+  characters at most (the ` (#n)` of the squash included, for a title), starts lowercase, has no final period, and the type is one of feat, fix,
   refactor, test, docs, chore, build, ci, perf. `tools/commit-message.sh` is the judge (the
   `commit-msg` hook and CI run it).
-- Scopes: `library`, `api`, `sync`, `search`, `mix`, `playlists`, `daemon`, `cli`, `migrate`,
-  `desktop`, `repo`, `ci`.
+- **No `Co-Authored-By` trailer and no mention of an agent** in a commit, an issue or a pull request.
+- Scopes: `proto`, `server`, `web`, `android`, `design`, `library`, `api`, `sync`, `search`, `mix`,
+  `playlists`, `daemon`, `cli`, `migrate`, `desktop`, `repo`, `ci`.
 - **Pull requests are merged by squash only.** The title is a plain Angular subject. The
-  description is written in the first person as the maintainer and ends with `Closes #<n>`.
+  description is written in the first person as the maintainer, holds the proofs, and ends with
+  `Closes #<n>`. Never write that word before the number of an issue the pull request does not finish.
+  One is merged at a time, on a green CI that ran on the current `dev`.
   The one exception is the release: `dev` into `main` is merged with a **merge commit**, by the
   maintainer (see "Releases").
 
@@ -201,11 +237,14 @@ Nobody edits a version: `Cargo.toml` stays at `0.0.0` and the version comes from
   instance with a temporary configuration, runtime folder and MPRIS name.
 - Never play sound on the real output unless the issue asks for a listening check and the
   maintainer agreed.
-- No artificial load: no stress runs, no parallel benchmark loops. Heavy builds run at low
-  priority (`nice -n 19`), one at a time.
+- **Nothing is compiled on the maintainer's machine**: push, CI builds, tests and captures. No
+  stress runs, no emulator, no container left running.
+- **Never open a window on the maintainer's screens.** A capture of the window is made in a nested
+  headless compositor, a capture of a page in a headless browser, with invented data.
 - Never send requests to the maintainer's server from tests; a manual check against it is read
   only unless the issue says otherwise.
-- Worktrees, logs and every other scratch file live outside the clone.
+- Worktrees, logs and every other scratch file live outside the clone. After the merge, an agent
+  deletes its branch and its temporary files.
 - Before removing a worktree, check it holds no uncommitted change and no unpushed commit
   (`git log HEAD --not --remotes`).
 
@@ -216,6 +255,6 @@ Nobody edits a version: `Cargo.toml` stays at `0.0.0` and the version comes from
 
 ## When done
 
-Run `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` and `cargo test`, plus the
-manual checks the issue asks for, and report the real output. If something fails, say so;
-don't claim green.
+CI runs `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` and `cargo test`, and the checks
+of the parts touched. Wait for it to be green, do the manual checks the issue asks for, and report
+the real output. If something fails, say so; don't claim green.
