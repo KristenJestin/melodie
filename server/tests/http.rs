@@ -64,6 +64,16 @@ async fn size(body: Bytes) -> String {
 #[utoipa::path(post, path = "/v1/json", security(()), responses((status = 200)))]
 async fn json(Json(_): Json<Vec<u8>>) {}
 
+#[utoipa::path(get, path = "/v1/failing", security(()), responses((status = 200)))]
+async fn failing() -> (StatusCode, &'static str) {
+    (StatusCode::INTERNAL_SERVER_ERROR, "an invented cause")
+}
+
+#[utoipa::path(get, path = "/v1/panicking", security(()), responses((status = 200)))]
+async fn panicking() {
+    panic!("an invented cause")
+}
+
 fn part() -> Part {
     Part {
         routes: OpenApiRouter::new()
@@ -77,7 +87,9 @@ fn part() -> Part {
             .routes(routes!(any_account))
             .routes(routes!(anyone))
             .routes(routes!(size))
-            .routes(routes!(json)),
+            .routes(routes!(json))
+            .routes(routes!(failing))
+            .routes(routes!(panicking)),
         migrations: vec![],
     }
 }
@@ -216,13 +228,29 @@ async fn an_unknown_address_is_not_found() {
 }
 
 #[tokio::test]
-async fn a_body_that_cannot_be_read_is_a_problem_too() {
+async fn a_request_that_cannot_be_read_is_invalid() {
     let server = server(part(), Arc::new(Invented));
-    let request = Request::post("/v1/json")
-        .header("content-type", "application/json")
-        .body(Body::from("{not json"))
-        .unwrap();
-    ask(&server, request).await.is_problem(400, "invalid");
+    for (kind, body) in [
+        ("application/json", "{not json"),
+        ("application/json", "[\"not a number\"]"),
+        ("text/plain", "[1]"),
+    ] {
+        let request = Request::post("/v1/json")
+            .header("content-type", kind)
+            .body(Body::from(body))
+            .unwrap();
+        ask(&server, request).await.is_problem(400, "invalid");
+    }
+}
+
+#[tokio::test]
+async fn a_failure_is_internal_and_does_not_say_its_cause() {
+    let server = server(part(), Arc::new(Invented));
+    for route in ["/v1/failing", "/v1/panicking"] {
+        let answer = ask(&server, from(None, "GET", route)).await;
+        answer.is_problem(500, "internal");
+        assert!(!answer.body.contains("invented"), "{}", answer.body);
+    }
 }
 
 #[tokio::test]
@@ -244,9 +272,18 @@ async fn info_needs_no_sign_in() {
 #[tokio::test]
 async fn without_its_database_the_server_is_not_ready() {
     let server = server(Part::default(), Arc::new(sign_in::Nobody));
-    ask(&server, from(None, "GET", "/readyz"))
-        .await
-        .is_problem(503, "unavailable");
+    let answer = ask(&server, from(None, "GET", "/readyz")).await;
+    answer.is_problem(503, "unavailable");
+    let names = ["code", "status", "title"];
+    assert!(
+        answer
+            .json()
+            .as_object()
+            .unwrap()
+            .keys()
+            .all(|name| names.contains(&name.as_str()))
+    );
+    assert!(!answer.body.contains("nowhere"), "{}", answer.body);
     assert_eq!(
         ask(&server, from(None, "GET", "/healthz")).await.status,
         StatusCode::OK
