@@ -15,7 +15,7 @@ covered() {
     part=$(basename "$list" .paths)
     case "$part" in all | none) continue ;; esac
     if grep -qxF -- "$1" "$list" &&
-      grep -qE -- "^ *((- )?run: )?cargo test( .*)? -p $2( |\$)" "$root/.github/workflows/$part.yml"; then
+      grep -qE -- "^ *((- )?run: )?cargo test( [^#]*)? -p $2( |\$)" "$root/.github/workflows/$part.yml"; then
       return 0
     fi
   done

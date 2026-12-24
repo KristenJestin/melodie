@@ -109,5 +109,9 @@ echo '      - run: cargo test -p trial --locked' > "$tree/.github/workflows/serv
 covers 'a crate is added with its part' green ''
 printf '      - name: Test\n        run: cargo test -p trial --locked\n' > "$tree/.github/workflows/server.yml"
 covers 'the step that tests a crate has a name' green ''
+printf '      # - run: cargo test -p trial --locked\n        # run: cargo test -p trial\n' > "$tree/.github/workflows/server.yml"
+covers 'the command that tests a crate is commented out' red server/
+echo '      - run: cargo test -p other # not -p trial' > "$tree/.github/workflows/server.yml"
+covers 'a crate is named in a comment after the command' red server/
 
 exit "$failed"
