@@ -1,3 +1,4 @@
 design/
 # What the script writes: an edit by hand must be refused.
 web/src/tokens.css
+web/src/theme.css

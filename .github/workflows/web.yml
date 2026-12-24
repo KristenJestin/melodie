@@ -1,0 +1,54 @@
+# The checks of `web/`, called by ci.yml.
+name: web
+
+on:
+  workflow_call:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+        timeout-minutes: 5
+      - uses: actions/setup-node@v4
+        timeout-minutes: 5
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci --ignore-scripts
+        timeout-minutes: 5
+      - run: npm run build:components
+        timeout-minutes: 5
+      # Each one even when another fails: they say different things.
+      - name: The application is built without the page of the components
+        if: ${{ !cancelled() }}
+        run: npm run build && ! grep -rl data-shown dist
+        timeout-minutes: 5
+      - run: npm run types
+        if: ${{ !cancelled() }}
+        timeout-minutes: 5
+      - run: node --test tools/*.test.mjs
+        if: ${{ !cancelled() }}
+        timeout-minutes: 5
+      - name: No colour, size or duration is written
+        if: ${{ !cancelled() }}
+        run: npm run values
+        timeout-minutes: 5
+      - run: npx playwright install --with-deps --only-shell chromium
+        if: ${{ !cancelled() }}
+        timeout-minutes: 10
+      - run: npx playwright test
+        if: ${{ !cancelled() }}
+        timeout-minutes: 15
+      - name: Keep the captures
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        timeout-minutes: 5
+        with:
+          name: web-captures
+          path: web/captures
+          if-no-files-found: ignore
