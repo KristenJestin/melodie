@@ -66,7 +66,8 @@ report() {
 
 touches 'docs/ alone compiles nothing' nothing docs/product.md docs/window/home.jpg
 touches 'the pages of the root compile nothing' nothing README.md AGENTS.md CLAUDE.md
-touches 'core/ tests core, player and window' 'core player window' core/src/db.rs
+touches 'core/ tests android, core, player and window' 'android core player window' core/src/db.rs
+touches 'android/ alone tests only android' android android/app/build.gradle.kts android/bindings/src/lib.rs
 touches 'desktop/window/ alone does not test the player' window desktop/window/src/main.rs
 touches 'desktop/player/ alone does not test the window' player desktop/player/src/main.rs
 touches 'server/ alone tests the server and its image' 'image server' server/src/main.rs server/openapi.json

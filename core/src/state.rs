@@ -9,7 +9,9 @@
 //! accepte le jeton, c'est l'élément demandé qui lui manque. C'est un échec comme les autres
 //! (message, code de sortie, entrée du lanceur) mais il n'est jamais mémorisé.
 
-use crate::api::{ApiError, Client};
+use crate::api::ApiError;
+#[cfg(feature = "keyring")]
+use crate::api::Client;
 use crate::env::Env;
 use crate::store::{self, Settings};
 use anyhow::anyhow;
@@ -144,6 +146,7 @@ pub fn from_api(e: ApiError, url: &str) -> Failure {
 }
 
 /// Client prêt à l'emploi d'après la configuration et le trousseau.
+#[cfg(feature = "keyring")]
 pub fn open_client(env: &Env) -> Result<Client, Failure> {
     let settings = Settings::load(env)?;
     let Some((url, _user)) = settings.login() else {
