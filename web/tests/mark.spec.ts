@@ -121,7 +121,8 @@ test.describe("with reduce motion", () => {
     expect(await all.locator("svg").evaluateAll((marks) => marks.map((mark) => mark.innerHTML))).toEqual(before)
 
     await say(page, "Première analyse")
-    const filled = () => line(page).evaluate((svg) => svg.children[1]?.getAttribute("d")?.split("L").length ?? 0)
+    // Over the faint line, how long the pink one is.
+    const filled = () => line(page).evaluate((svg) => (svg.querySelector(".stroke-track") ? svg.querySelector(".stroke-primary")!.getAttribute("d")!.split("L").length : 0))
     await expect.poll(filled).toBeGreaterThan(70)
     const some = await filled()
     await say(page, "+ 20 %")

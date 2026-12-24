@@ -36,7 +36,8 @@ export const PageTitle = (props: { title: string; text?: string; children?: JSX.
   })
   return (
     <header ref={head} class="page-title">
-      <span ref={bar} aria-hidden="true" class="invisible absolute h-52 w-narrow" />
+      {/* Two tokens, measured: the height of the bar, and the width under which a window is narrow. */}
+      <span aria-hidden="true" class="invisible absolute size-0 overflow-hidden"><span ref={bar} class="block h-52 w-narrow" /></span>
       <div ref={words} class="page-title-words">
         <h1 ref={title} class="truncate text-title font-semibold">{props.title}</h1>
         <Show when={props.text}><p class="page-title-more mt-4 max-w-narrow text-lead text-pretty text-muted-foreground">{props.text}</p></Show>

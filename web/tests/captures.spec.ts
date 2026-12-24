@@ -16,6 +16,9 @@ async function sheet(page: Page, path: string, states: [string, Buffer][]) {
   await other.close()
 }
 
+/** By how much the page is wider than its window. */
+const wider = (page: Page) => page.locator("main").evaluate((main) => main.scrollWidth - main.clientWidth)
+
 /** What is around the element is taken too: an outline is drawn outside. */
 async function around(page: Page, element: Locator) {
   await element.scrollIntoViewIfNeeded()
@@ -156,6 +159,10 @@ for (const theme of ["light", "dark"] as const) {
       await page.setViewportSize({ width: 390, height: 844 })
       await page.waitForTimeout(700)
       await page.screenshot({ path: file(theme, "narrow") })
+      expect(await wider(page)).toBe(0)
+      await shown(page, "Table").scrollIntoViewIfNeeded()
+      await page.waitForTimeout(700)
+      await page.screenshot({ path: file(theme, "narrow-table") })
     })
 
     test("the text at 200 %", async ({ page }) => {
@@ -173,8 +180,7 @@ for (const theme of ["light", "dark"] as const) {
       await shown(page, "Menu").getByRole("button").click()
       await page.waitForTimeout(500)
       await page.screenshot({ path: file(theme, "200-menu") })
-      // Nothing is wider than the window.
-      expect(await page.locator("main").evaluate((main) => main.scrollWidth - main.clientWidth)).toBe(0)
+      expect(await wider(page)).toBe(0)
     })
 
     test("the buttons under the pointer, focused and pressed", async ({ page }) => {

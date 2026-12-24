@@ -27,7 +27,7 @@ test("the keyboard alone reaches everything, and the focus is seen", async ({ pa
     expect(++reached, "it goes round").toBeLessThan(100)
   }
   expect(reached).toBeGreaterThan(40)
-  const missed = await page.locator(":is(button, input, a, [tabindex]):not(:disabled, [tabindex='-1'], [data-reached])").evaluateAll((all) => all.map((one) => one.outerHTML.slice(0, 200)))
+  const missed = await page.locator(":is(button, input, a, [tabindex]):not(:disabled, [type=hidden], [tabindex='-1'], [data-reached])").evaluateAll((all) => all.map((one) => one.outerHTML.slice(0, 200)))
   expect(missed).toEqual([])
 })
 
