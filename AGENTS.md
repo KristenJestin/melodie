@@ -154,6 +154,11 @@ git config core.hooksPath .githooks     # once per clone: the commit-msg and pre
 | Developing agents | implement one issue each: the failing test first, then the code, the verification and a pull request; they never merge |
 | CI | `verify`, `commit-messages` and `shape` on every pull request |
 
+**A pull request into `dev` builds only the parts it touches**, and what depends on them; a push builds
+everything, and so does a path no rule names. A part is `.github/parts/<part>.paths` (the paths that touch
+it) and `.github/workflows/<part>.yml` (its checks); `ci.yml` has a place for each part to come, a job and
+a line in the `needs` of `verify`. A crate no part tests makes `verify` red.
+
 ### The tracker
 
 - **Issues are the tickets, and a ticket stands alone**, in English, with no local path: the what,
@@ -220,8 +225,9 @@ Nobody edits a version: `Cargo.toml` stays at `0.0.0` and the version comes from
 - **An old version is corrected on its own line**, `stable/X.Y`, made only when a fix must reach it:
   - The maintainer makes `stable/1.0` from the tag `v1.0.1`, protected like `dev` (squash only, the same
     required checks). A line made from a version older than 2.0.0 first receives, by a `ci(repo)` pull
-    request, today's `.releaserc.json`, `tools/branch-guard.sh` and the workflows `ci.yml` and `release.yml`:
-    GitHub and semantic-release read those of the line.
+    request, today's `.releaserc.json`, `tools/branch-guard.sh` and the workflow `release.yml`, and the
+    `ci.yml` of the commit `b71fac8`, the last to build whole, which the folders of 1.x need: GitHub and
+    semantic-release read those of the line.
   - A fix is a pull request into the line. Its merge runs `release.yml`, which publishes `v1.0.2`, never
     marked latest and unknown to what `dev` computes. Only `fix` and `perf` go there: semantic-release
     refuses a `feat`.
@@ -231,8 +237,8 @@ Nobody edits a version: `Cargo.toml` stays at `0.0.0` and the version comes from
 - The archive holds `melodie`, `melodie-desktop` and `install.sh` (`tools/package.sh` makes it,
   `dist/install.sh` is the script). The only secret is the run's `GITHUB_TOKEN`; nothing the
   pipeline does writes a commit. `package.json` and its lockfile only pin semantic-release.
-- The system libraries to build are listed once, in `tools/install-build-libraries.sh`: `ci.yml`
-  and the two release workflows call it.
+- The system libraries to build are listed once, in `tools/install-build-libraries.sh`: the
+  workflows of the player and of the window and the two release workflows call it.
 - `commit-messages` does not check the commits of a release (a pull request into `main`, or a push
   to `main`): they were judged as pull requests, and the squash added ` (#n)` to their subjects.
   The title of the release pull request is still checked. Nor does it check the creation of a stable

@@ -1,7 +1,7 @@
 #!/bin/sh
 # The system libraries Mélodie builds against, on an Ubuntu runner. The one list: the release and
-# beta workflows call it, and `verify` in ci.yml, so that a new dependency is added here once and
-# not forgotten in one of the three builds.
+# beta workflows call it, and those of the player and the window, so that a new dependency is added
+# here once and not forgotten in one of the builds.
 #
 #   tools/install-build-libraries.sh
 set -eu

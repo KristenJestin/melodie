@@ -1,0 +1,8 @@
+core/
+desktop/player/
+# Its tests run the scripts that pack, install and number a version.
+dist/
+tools/
+.releaserc.json
+package-lock.json
+package.json
