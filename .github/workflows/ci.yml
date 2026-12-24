@@ -54,6 +54,7 @@ jobs:
       # checks out) changes in `dev`. Everything else gives no path, which builds everything: a push,
       # a run by hand, a release, and a pull request into another branch, which keeps its green checks
       # when it is turned to `dev`.
+      - run: exit 1
       - name: The parts touched
         id: touched
         timeout-minutes: 5
