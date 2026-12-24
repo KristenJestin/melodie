@@ -12,6 +12,17 @@ fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
+/// The shell script `text` at `path`, ready to run. Another process writes it: were it open for
+/// writing here, a process that another test starts meanwhile would hold a copy of the open file
+/// until it runs its own program, and Linux would refuse to run the script until then ("Text file
+/// busy").
+fn write_script(path: &Path, text: &str) {
+    run(Command::new("sh")
+        .args(["-c", r#"printf %s "$2" > "$1" && chmod 755 "$1""#, "sh"])
+        .arg(path)
+        .arg(text));
+}
+
 /// A program that says its version, and logs `<name> quit` into $LOG when it is asked to quit.
 fn stand_in(path: &Path, name: &str) {
     let script = format!(
@@ -21,8 +32,7 @@ fn stand_in(path: &Path, name: &str) {
            quit) echo \"{name} quit\" >> \"$LOG\"; exit \"${{QUIT_STATUS:-0}}\" ;;\n\
          esac\n"
     );
-    fs::write(path, script).unwrap();
-    fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+    write_script(path, &script);
 }
 
 /// The two programs of a build, as `cargo build --release` leaves them in a folder.
@@ -235,8 +245,7 @@ fn install_refreshes_the_icon_cache_when_the_tool_exists_and_does_without() {
     let system = work.path().join("system");
     fs::create_dir(&system).unwrap();
     let tool = system.join("gtk-update-icon-cache");
-    fs::write(&tool, "#!/bin/sh\necho \"icons $*\" >> \"$LOG\"\nexit 3\n").unwrap();
-    fs::set_permissions(&tool, fs::Permissions::from_mode(0o755)).unwrap();
+    write_script(&tool, "#!/bin/sh\necho \"icons $*\" >> \"$LOG\"\nexit 3\n");
     let prefix = work.path().join("prefix");
 
     // A tool that fails does not fail the install: the icon is there all the same.
@@ -264,12 +273,10 @@ fn install_refreshes_the_desktop_database_when_the_tool_exists_and_does_without(
     let system = work.path().join("system");
     fs::create_dir(&system).unwrap();
     let tool = system.join("update-desktop-database");
-    fs::write(
+    write_script(
         &tool,
         "#!/bin/sh\necho \"database $1\" >> \"$LOG\"\nexit 3\n",
-    )
-    .unwrap();
-    fs::set_permissions(&tool, fs::Permissions::from_mode(0o755)).unwrap();
+    );
     let prefix = work.path().join("prefix");
 
     // A tool that fails does not fail the install: the entry is there all the same.
@@ -371,8 +378,7 @@ fn install_tells_about_libmpv_when_the_new_melodie_cannot_start() {
     let system = work.path().join("system");
     fs::create_dir(&system).unwrap();
     let ldd = system.join("ldd");
-    fs::write(&ldd, "#!/bin/sh\necho '\tlibmpv.so.2 => not found'\n").unwrap();
-    fs::set_permissions(&ldd, fs::Permissions::from_mode(0o755)).unwrap();
+    write_script(&ldd, "#!/bin/sh\necho '\tlibmpv.so.2 => not found'\n");
     let prefix = work.path().join("prefix");
 
     let output = try_install(&folder, work.path(), &prefix, "0", Some(&system));

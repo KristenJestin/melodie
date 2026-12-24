@@ -805,13 +805,13 @@ pub fn settings_section(account: &Entity<Account>, pal: Palette, cx: &App) -> im
 mod tests {
     // not `super::*`: it would bring the `test` macro of GPUI along
     use super::{Account, now_secs};
+    use crate::stand_in;
     use gpui_kit::{AppContext as _, Entity, TestAppContext};
     use melodie_core::db;
     use melodie_core::env::Env;
     use melodie_desktop::account::COPY_FOR;
     use melodie_desktop::account::Standing;
     use std::cell::RefCell;
-    use std::os::unix::fs::PermissionsExt as _;
     use std::path::{Path, PathBuf};
     use std::rc::Rc;
     use std::time::Duration;
@@ -819,17 +819,11 @@ mod tests {
     /// A `melodie` that only writes down what it was asked, in `calls`, and exits with `code`.
     fn recorder(dir: &Path, code: i32) -> (PathBuf, PathBuf) {
         let calls = dir.join("calls");
-        let program = dir.join("melodie");
-        std::fs::write(
-            &program,
-            format!(
-                "#!/bin/sh\necho \"$@\" >> '{}'\nexit {code}\n",
-                calls.display()
-            ),
-        )
-        .unwrap();
-        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
-        (program, calls)
+        let script = format!(
+            "#!/bin/sh\necho \"$@\" >> '{}'\nexit {code}\n",
+            calls.display()
+        );
+        (stand_in::melodie(dir, &script), calls)
     }
 
     /// A `melodie` whose `sync` runs until `stop` is there, as a first copy runs for minutes; it
@@ -837,23 +831,17 @@ mod tests {
     /// without `stop`) and after 30 s at most, so no test leaves it running.
     fn long_run(dir: &Path) -> (PathBuf, PathBuf) {
         let calls = dir.join("calls");
-        let program = dir.join("melodie");
         let stop = dir.join("stop");
-        std::fs::write(
-            &program,
-            format!(
-                "#!/bin/sh\necho \"$@\" >> '{c}'\n[ \"$1\" = sync ] || exit 0\n\
-                 n=0\nwhile [ ! -e '{s}' ] && [ -d '{d}' ] && [ $n -lt 1500 ]; do\n\
-                 sleep 0.02; n=$((n + 1))\ndone\n\
-                 if [ -e '{s}' ]; then echo end >> '{c}'; fi\n",
-                c = calls.display(),
-                s = stop.display(),
-                d = dir.display()
-            ),
-        )
-        .unwrap();
-        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
-        (program, calls)
+        let script = format!(
+            "#!/bin/sh\necho \"$@\" >> '{c}'\n[ \"$1\" = sync ] || exit 0\n\
+             n=0\nwhile [ ! -e '{s}' ] && [ -d '{d}' ] && [ $n -lt 1500 ]; do\n\
+             sleep 0.02; n=$((n + 1))\ndone\n\
+             if [ -e '{s}' ]; then echo end >> '{c}'; fi\n",
+            c = calls.display(),
+            s = stop.display(),
+            d = dir.display()
+        );
+        (stand_in::melodie(dir, &script), calls)
     }
 
     /// Lets the window's tasks run until `done`: a `melodie sync` runs on a thread of its own, in
