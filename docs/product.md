@@ -35,7 +35,8 @@ look in [design-system.md](design-system.md).
 
 - No radio, and no endless playback when the queue ends.
 - No podcasts, videos or audiobooks.
-- No Subsonic API. Until 2.0 the desktop application is still a client of an existing Subsonic server.
+- No Subsonic API. The desktop application of 2.0 to 2.6 is still a client of an existing Subsonic server; it
+  joins Mélodie's server in 2.7.
 - No sign-in code of its own: an OpenID Connect provider does it.
 - No exposure to the Internet: the server is made for a private network.
 - No generic plugin system.
