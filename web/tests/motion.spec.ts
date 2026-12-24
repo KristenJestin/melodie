@@ -106,6 +106,10 @@ test("a removed row leaves", async ({ page }) => {
   await expect(titles(page)).toHaveCount(4)
   const leaving = shown(page, "Table").locator("table[inert]")
   await expect(leaving).toContainText("Avant le jour")
+  // Its cells are where they were: the album is under the album of the others.
+  const left = (cell: Element) => cell.getBoundingClientRect().left
+  const album = await leaving.locator("td").nth(1).evaluate(left)
+  expect(album).toBeCloseTo(await titles(page).first().locator("td").nth(1).evaluate(left), 0)
   await expect(leaving).toHaveCount(0)
 })
 

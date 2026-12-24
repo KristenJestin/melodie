@@ -36,11 +36,11 @@ export function moveRows(body: HTMLTableSectionElement) {
     const ghost = table.cloneNode() as HTMLTableElement
     const copy = row.cloneNode(true) as HTMLTableRowElement
     const widths = [...(table.tHead?.rows[0] ?? body.rows[0])?.cells ?? []].map((cell) => cell.offsetWidth)
-    ;[...copy.cells].forEach((cell, i) => (cell.style.width = `${widths[i]}px`))
+    ;[...copy.cells].forEach((cell, i) => Object.assign(cell.style, { width: `${widths[i]}px`, maxWidth: "none" }))
     ghost.append(copy)
     ghost.inert = true
     ghost.ariaHidden = "true"
-    Object.assign(ghost.style, { position: "absolute", top: `${top}px`, left: "0", pointerEvents: "none" })
+    Object.assign(ghost.style, { position: "absolute", tableLayout: "fixed", top: `${top}px`, left: "0", pointerEvents: "none" })
     table.parentElement!.append(ghost)
     ghost.animate({ opacity: [1, 0] }, { duration: duration("fade"), easing: curve() }).finished.finally(() => ghost.remove())
   }

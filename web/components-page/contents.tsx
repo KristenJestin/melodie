@@ -134,7 +134,7 @@ export const Sliders = () => {
         <div class="flex items-center gap-10 text-muted-foreground">
           <Icon of={Volume2} />
           <Slider label={w.volume} value={volume()} onChange={(value) => void setVolume(value)} />
-          <span class="tnum text-small">{volume()} %</span>
+          <span class="tnum text-small whitespace-nowrap">{volume()} %</span>
         </div>
         <Slider label={w.volume} disabled value={30} onChange={() => {}} />
       </div>

@@ -10,7 +10,7 @@ import { words } from "~/lib/language"
 const w = words({ fr: { waiting: "En cours" }, en: { waiting: "In progress" } })
 
 const buttonVariants = cva(
-  "relative inline-flex shrink-0 items-center justify-center border bg-clip-padding font-medium whitespace-nowrap transition-[color,background-color,border-color] duration-hover ease-out select-none motion-safe:active:not-aria-[haspopup]:not-data-pending:translate-y-px disabled:pointer-events-none disabled:opacity-50 data-disabled:opacity-50",
+  "inline-flex shrink-0 items-center justify-center border bg-clip-padding font-medium whitespace-nowrap transition-[color,background-color,border-color] duration-hover ease-out select-none motion-safe:active:not-aria-[haspopup]:not-data-pending:translate-y-px disabled:pointer-events-none disabled:opacity-50 data-disabled:opacity-50",
   {
     variants: {
       variant: {
@@ -54,8 +54,10 @@ const Button = (props: ButtonProps) => {
         if (props.render) return props.render(slotted, state)
         return (
           <button {...slotted}>
-            <span class="inline-flex items-center gap-[inherit] transition-opacity duration-answer ease-out in-data-pending:opacity-0 in-data-pending:delay-(--duration-wait)">{part.children}</span>
-            <Show when={state.pending}><Mark state="wait" word={w.waiting} oneColour size={24} class="absolute inset-0 m-auto w-fit" /></Show>
+            <span class="relative inline-flex gap-[inherit]">
+              <span class="inline-flex items-center gap-[inherit] transition-opacity duration-answer ease-out in-data-pending:opacity-0 in-data-pending:delay-(--duration-wait)">{part.children}</span>
+              <Show when={state.pending}><Mark state="wait" word={w.waiting} oneColour size={24} class="absolute inset-0 m-auto size-24" /></Show>
+            </span>
           </button>
         )
       }}

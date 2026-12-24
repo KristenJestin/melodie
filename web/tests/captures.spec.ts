@@ -19,9 +19,12 @@ async function sheet(page: Page, path: string, states: [string, Buffer][]) {
 /** By how much the page is wider than its window. */
 const wider = (page: Page) => page.locator("main").evaluate((main) => main.scrollWidth - main.clientWidth)
 
+/** To the middle of the window, away from the title that stays. */
+const centre = (element: Locator) => element.evaluate((one) => one.scrollIntoView({ block: "center" }))
+
 /** What is around the element is taken too: an outline is drawn outside. */
 async function around(page: Page, element: Locator) {
-  await element.scrollIntoViewIfNeeded()
+  if (!(await element.evaluate((one) => one.closest("[popover]")))) await centre(element)
   const box = (await element.boundingBox())!
   return page.screenshot({ clip: { x: box.x - 8, y: box.y - 8, width: box.width + 16, height: box.height + 16 } })
 }
@@ -33,7 +36,7 @@ for (const theme of ["light", "dark"] as const) {
     test("every component at rest", async ({ page }) => {
       await page.setViewportSize({ width: 1280, height: 1600 })
       for (const name of ["Mark", "Button", "Input", "Slider", "Cover", "Table", "Empty"]) {
-        await shown(page, name).scrollIntoViewIfNeeded()
+        await centre(shown(page, name))
         await page.waitForTimeout(600)
         await shown(page, name).screenshot({ path: file(theme, name.toLowerCase()) })
       }
@@ -56,6 +59,7 @@ for (const theme of ["light", "dark"] as const) {
     })
 
     test("a menu, opened and used", async ({ page }) => {
+      await centre(shown(page, "Menu"))
       await shown(page, "Menu").getByRole("button").click()
       const menu = page.getByRole("menu")
       const states: [string, Buffer][] = []
@@ -74,6 +78,7 @@ for (const theme of ["light", "dark"] as const) {
 
     test("the dialogs", async ({ page }) => {
       for (const [name, button] of [["dialog", "Inviter quelqu’un"], ["dialog-delete", "Supprimer la playlist"]] as const) {
+        await centre(shown(page, "Dialog"))
         await shown(page, "Dialog").getByRole("button", { name: button }).click()
         await page.waitForTimeout(500)
         await page.screenshot({ path: file(theme, name) })
@@ -83,6 +88,7 @@ for (const theme of ["light", "dark"] as const) {
     })
 
     test("the tooltips, and an icon that is on", async ({ page }) => {
+      await centre(shown(page, "Tooltip"))
       const beside = async () => {
         const box = (await shown(page, "Tooltip").boundingBox())!
         return page.screenshot({ clip: { x: box.x - 60, y: box.y, width: 460, height: box.height } })
@@ -131,6 +137,7 @@ for (const theme of ["light", "dark"] as const) {
 
     test("a row under the pointer, and rows on their way", async ({ page }) => {
       const table = shown(page, "Table")
+      await centre(table)
       await table.locator("tbody tr").nth(3).hover()
       await page.waitForTimeout(500)
       await table.screenshot({ path: file(theme, "table-hover") })
@@ -160,7 +167,7 @@ for (const theme of ["light", "dark"] as const) {
       await page.waitForTimeout(700)
       await page.screenshot({ path: file(theme, "narrow") })
       expect(await wider(page)).toBe(0)
-      await shown(page, "Table").scrollIntoViewIfNeeded()
+      await centre(shown(page, "Table"))
       await page.waitForTimeout(700)
       await page.screenshot({ path: file(theme, "narrow-table") })
     })
@@ -169,14 +176,16 @@ for (const theme of ["light", "dark"] as const) {
       await page.setViewportSize({ width: 1280, height: 1800 })
       await page.evaluate(() => (document.documentElement.style.fontSize = "200%"))
       for (const name of ["Mark", "Button", "Input", "Slider", "Cover", "Table", "Empty"]) {
-        await shown(page, name).scrollIntoViewIfNeeded()
+        await centre(shown(page, name))
         await page.waitForTimeout(700)
         await shown(page, name).screenshot({ path: file(theme, `200-${name.toLowerCase()}`) })
       }
+      await centre(shown(page, "Dialog"))
       await shown(page, "Dialog").getByRole("button", { name: "Inviter quelqu’un" }).click()
       await page.waitForTimeout(500)
       await page.screenshot({ path: file(theme, "200-dialog") })
       await page.keyboard.press("Escape")
+      await centre(shown(page, "Menu"))
       await shown(page, "Menu").getByRole("button").click()
       await page.waitForTimeout(500)
       await page.screenshot({ path: file(theme, "200-menu") })
