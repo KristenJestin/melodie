@@ -67,7 +67,7 @@ export const Tables = () => {
       <Table aria-label={w.tracks}>
         <TableHeader>
           <tr>
-            <TableHead class="w-full">{w.title}</TableHead><TableHead>{w.album}</TableHead><TableHead class="text-end">{w.time}</TableHead><TableHead aria-label={w.remove} />
+            <TableHead class="w-full">{w.title}</TableHead><TableHead class="max-narrow:hidden">{w.album}</TableHead><TableHead class="text-end">{w.time}</TableHead><TableHead aria-label={w.remove} />
           </tr>
         </TableHeader>
         <TableBody>
@@ -87,7 +87,7 @@ export const Tables = () => {
                     </div>
                   </div>
                 </TableCell>
-                <TableCell class="text-muted-foreground">{track.album}</TableCell>
+                <TableCell class="text-muted-foreground max-narrow:hidden">{track.album}</TableCell>
                 <TableCell class="tnum text-end text-muted-foreground">{track.time}</TableCell>
                 <TableCell><IconButton icon={Trash2} small label={`${w.remove} ${track.title}`} class="text-muted-foreground" onClick={() => void setRows((list) => list.filter((other) => other.id !== track.id))} /></TableCell>
               </TableRow>

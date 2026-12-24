@@ -127,6 +127,7 @@
   --container-dialog: var(--size-dialog);
   --container-narrow: var(--size-narrow);
   --container-page: var(--size-page);
+  --breakpoint-narrow: 40rem;
 
   --radius-sm: var(--radius-sm);
   --radius-thumb: var(--radius-thumb);

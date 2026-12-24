@@ -63,7 +63,8 @@ export function theme({ color, text, weight, space, size, radius, shadow, durati
     ]),
     lines(weight, (key) => `font-weight-${key}`, (key) => `weight-${key}`),
     ["  --spacing-0: 0;", ...lines(space, (key) => `spacing-${key}`, (key) => `space-${key}`)],
-    lines(size, (key) => `container-${key}`, (key) => `size-${key}`),
+    // A media query cannot read a variable: this one holds the value.
+    [...lines(size, (key) => `container-${key}`, (key) => `size-${key}`), `  --breakpoint-narrow: ${rem(size.narrow)};`],
     lines(radius, (key) => `radius-${key}`),
     lines(shadow, (key) => `shadow-${key}`),
     lines(duration, (key) => `transition-duration-${key}`, (key) => `duration-${key}`),

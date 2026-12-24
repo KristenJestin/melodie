@@ -24,7 +24,7 @@ const small = (color = {}) => ({
   text: { body: { size: 13, line: 18, tracking: -0.01 } },
   weight: { medium: 500 },
   space: { 8: 8 },
-  size: { menu: 208 },
+  size: { menu: 208, narrow: 640 },
   radius: { card: 8 },
   shadow: { popup: [{ y: 4, blur: 6, spread: -1 }, { y: 2, blur: 4, spread: -2 }] },
   duration: { answer: 100 },
@@ -196,6 +196,7 @@ test("the CSS holds every token, light and dark", () => {
   --space-8: 0.5rem;
 
   --size-menu: 13rem;
+  --size-narrow: 40rem;
 
   --radius-card: 0.5rem;
 
@@ -215,7 +216,7 @@ test("the CSS holds every token, light and dark", () => {
   )
 })
 
-test("Tailwind's theme names every token and holds no value but zero", () => {
+test("Tailwind's theme names every token and holds no value but zero and the narrow window", () => {
   assert.equal(
     theme(small()),
     `/* Written by design/tokens.mjs from design/tokens.json. Never edit it by hand. */
@@ -233,6 +234,8 @@ test("Tailwind's theme names every token and holds no value but zero", () => {
   --spacing-8: var(--space-8);
 
   --container-menu: var(--size-menu);
+  --container-narrow: var(--size-narrow);
+  --breakpoint-narrow: 40rem;
 
   --radius-card: var(--radius-card);
 

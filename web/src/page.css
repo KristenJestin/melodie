@@ -1,10 +1,12 @@
 /* A page and its title: src/components/page-title.tsx measures them. */
 
 @utility page {
-  /* The small margin in a narrow window, the large one from `narrow` on: a media query cannot read a token. */
-  --wide: calc((100vw - var(--size-narrow)) * 999);
-  --page-x: clamp(var(--space-16), var(--wide), var(--space-32));
-  --page-y: clamp(var(--space-24), var(--wide), var(--space-36));
+  --page-x: var(--space-16);
+  --page-y: var(--space-24);
+  @variant narrow {
+    --page-x: var(--space-32);
+    --page-y: var(--space-36);
+  }
   width: 100%;
   max-width: var(--size-page);
   margin-inline: auto;
