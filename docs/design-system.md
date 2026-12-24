@@ -1,0 +1,64 @@
+# The design system
+
+One look on three surfaces: web, desktop, Android. The values are written once; each surface has its own
+components, native to it, with the same names and the same behaviour.
+
+## Where each thing lives
+
+| What | Where |
+|---|---|
+| Values: colours (light and dark), type sizes, spacing, radii, durations, curves | one file, `design/tokens.json`; a script writes the CSS, the Rust and the Kotlin from it, and CI fails when a written file is out of date |
+| Web components | `web/`, on Solid UI and UI SDK |
+| Desktop components | [gpui-design-system](https://github.com/KristenJestin/gpui-design-system), with Mélodie's theme |
+| Android components | `android/`, one module for the components, on Compose |
+| The reference of the web look | the branch `design/web-prototype`: accepted, frozen, never deleted |
+
+A generated file is never edited by hand. **No value is written in a screen**: a colour, a size or a duration
+that is not a token is a defect.
+
+## Components
+
+- **A screen is made of components; it draws nothing itself.** A second, slightly different version of a
+  component is a defect.
+- What any application could use (button, menu, dialog, table, slider) goes to the kit on the desktop, by an
+  issue and a pull request **in the kit's repository**, described without naming Mélodie. Mélodie uses a fixed
+  tag of the kit and changes it in a pull request of its own.
+- What only a music player needs (cover, waveform, track row, queue row, player bar) stays in Mélodie.
+- A component exists on a surface when a screen needs it, not before.
+- Each component is shown in all its states (rest, hover, focus, pressed, disabled, loading, playing), light
+  and dark, on one page per surface that CI captures.
+
+## The look
+
+- Warm neutrals. **One pink, kept for the state of the music**: what plays, what is liked. It is never used for
+  a button or a chart.
+- Hairlines and framed bands. No nested cards, no blur.
+- Status colours always come with an icon or a word.
+- Keyboard everywhere, a visible focus, a tooltip on every icon, readable at 200 % text.
+
+## Motion
+
+Every change of state says where things come from and where they go. A screen that swaps without a transition is
+not done.
+
+| What | How |
+|---|---|
+| Menu folding, queue opening | the words fade, the icons stay, the content moves with it |
+| Going to an album, an artist, the player | the cover travels from the tile to the page and back |
+| Page change | a short settle, never a flash nor a skeleton under 150 ms |
+| Lists: add, remove, reorder, filter, sort | the rows move to their new place; a removed one leaves |
+| Menus, dialogs, tooltips, toasts | open from what opened them, close faster than they open |
+| Next track | the cover and the title change together, the waveform grows |
+| Like, play, switch, tab | answer under 100 ms, before the server does |
+
+- 100–150 ms for an answer, 150–300 ms for a change of state, 300–400 ms for a page or a panel. One shared curve,
+  no bounce.
+- Interruptible: a second action during a motion turns it back from where it is.
+- With "reduce motion", movements go and the fades stay.
+- No frame lost: 60 a second on the web and the phone, 165 on the desktop.
+
+## A new screen
+
+A mock-up comes first, with its hard cases (long titles, empty, a thousand rows, no network, narrow), and the
+maintainer accepts it before the code. A copy is frozen, the ticket points to it, and the captures of the pull
+request are compared with it.
