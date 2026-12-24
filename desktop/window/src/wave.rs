@@ -456,6 +456,17 @@ mod tests {
     fn a_fetch_says_how_waveform_fetch_ended() {
         let dir = tempfile::tempdir().unwrap();
         let wanted = asks(&["a", "b"]);
+        for _ in 0..8 {
+            std::thread::spawn(|| {
+                loop {
+                    std::process::Command::new("true").status().unwrap();
+                }
+            });
+        }
+        for _ in 0..500 {
+            let done = program(dir.path(), "exit 0");
+            assert_eq!(fetch(&done, &wanted, FETCH_LIMIT), Fetch::Done);
+        }
         let done = program(dir.path(), "exit 0");
         assert_eq!(fetch(&done, &wanted, FETCH_LIMIT), Fetch::Done);
         let input = std::fs::read_to_string(dir.path().join("input")).unwrap();
