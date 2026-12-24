@@ -1,4 +1,4 @@
-# Temporary, for the issue 261: who takes the port 443 of a runner. Not to be merged.
+# Temporary, for the issue 261: the page with the port 443 held on purpose. Not to be merged.
 name: port-443
 
 on:
@@ -9,50 +9,44 @@ permissions:
   contents: read
 
 jobs:
-  look:
+  # The check holds 127.0.0.2:443 by itself, as `egress-outbound-proxy` does.
+  beside:
     strategy:
       fail-fast: false
       matrix:
         runner: [ubuntu-24.04, ubuntu-24.04-arm]
-        copy: [1, 2, 3, 4, 5, 6, 7, 8]
+        copy: [1, 2, 3, 4, 5, 6]
     runs-on: ${{ matrix.runner }}
     steps:
-      # The kernel writes down every program that asks for the port 443, from here to the end.
-      - name: Watch the port
-        timeout-minutes: 2
-        run: |
-          sudo bash -euc '
-            cd /sys/kernel/tracing
-            echo "p:asks inet_csk_get_port port=\$arg2:u16" >> kprobe_events
-            echo "r:answer inet_csk_get_port ret=\$retval:s32" >> kprobe_events
-            echo "port == 443" > events/kprobes/asks/filter
-            echo "ret != 0" > events/kprobes/answer/filter
-            echo 1 > events/kprobes/asks/enable
-            echo 1 > events/kprobes/answer/enable
-          '
-          sysctl net.ipv4.ip_local_port_range
-          sudo ss -Htanp 'sport = :443'
       - uses: actions/checkout@v4
         timeout-minutes: 5
         with:
           persist-credentials: false
-      - name: Follow the page again and again
-        timeout-minutes: 25
-        run: |
-          for n in $(seq 12); do
-            if ! deploy/test/page.sh beta > "$RUNNER_TEMP/out" 2>&1; then
-              echo "round $n: failed"
-              sudo ss -tanpoe 'sport = :443'
-              grep -E 'Error|FAILED' "$RUNNER_TEMP/out"
-              exit 1
-            fi
-            echo "round $n: passed"
-            sudo sed -i /home.arpa/d /etc/hosts
-          done
-      - name: Who asked for the port 443
-        if: always()
+      - name: Who has the port before the check
         timeout-minutes: 2
+        run: sudo ss -Htanp 'sport = :443'
+      - name: The page
+        timeout-minutes: 15
+        run: deploy/test/page.sh beta
+
+  # Every address is held: the page cannot be followed, the check must say by whom.
+  held:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+        timeout-minutes: 5
+        with:
+          persist-credentials: false
+      - name: The page, with the port 443 held by perl
+        timeout-minutes: 15
         run: |
-          sudo grep -v '^#' /sys/kernel/tracing/trace | tail -n 60
-          echo '--- in all, by program'
-          sudo grep 'asks:' /sys/kernel/tracing/trace | awk '{ sub(/-[0-9]+$/, "", $1); print $1 }' | sort | uniq -c
+          sudo perl -MIO::Socket::INET -e '$s = IO::Socket::INET->new(LocalAddr => "0.0.0.0", LocalPort => 443, Listen => 5, ReuseAddr => 1) or die $!; sleep 900' &
+          sleep 2
+          sudo ss -Htanp 'sport = :443'
+          if deploy/test/page.sh beta > "$RUNNER_TEMP/out" 2>&1; then echo 'it passed'; exit 1; fi
+          cat "$RUNNER_TEMP/out"
+          grep -E '^FAILED: .*443.*perl' "$RUNNER_TEMP/out"

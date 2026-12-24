@@ -47,6 +47,14 @@ sudo mkdir -p /srv/music
 sudo chmod 777 /srv/music
 echo invented > /srv/music/track.flac
 
+# Some runners of GitHub have a program of their own on 127.0.0.2:443 (`egress-outbound-proxy`), which is not
+# ours to stop. Here every machine has one: what works beside it does not depend on the runner received.
+sudo python3 -m http.server 443 --bind 127.0.0.2 > /dev/null 2>&1 &
+until sudo ss -Htln 'sport = :443' | grep -qF 127.0.0.2:443; do
+  if [ "$SECONDS" -gt 60 ]; then echo 'nothing listens on 127.0.0.2:443' >&2; exit 1; fi
+  sleep 1
+done
+
 export COMPOSE_PROGRESS=quiet
 # `-v` and not `-x`: the lines as they are written, without what they generate.
 cd "$work"
