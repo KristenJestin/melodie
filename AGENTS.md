@@ -35,6 +35,7 @@ Mélodie's server in 2.7.
 | [docs/reference.md](docs/reference.md), [docs/events.md](docs/events.md) | the command line, the socket and its events |
 | the branch `design/web-prototype` | the accepted look of the web pages; frozen, never deleted |
 | the branch `design/android-prototype` | the accepted look of the Android application; frozen, never deleted |
+| the branch `design/window-prototype` | the accepted look of the window; frozen, never deleted |
 | the branch `design/logo` | the accepted logo and its movement; frozen, never deleted |
 
 If a page and an issue disagree, the issue wins, and its pull request corrects the page.
