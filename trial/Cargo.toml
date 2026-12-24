@@ -1,0 +1,4 @@
+[package]
+name = "trial"
+version.workspace = true
+edition.workspace = true

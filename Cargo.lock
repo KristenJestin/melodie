@@ -7362,6 +7362,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "trial"
+version = "0.0.0"
+
+[[package]]
 name = "triomphe"
 version = "0.1.17"
 source = "registry+https://github.com/rust-lang/crates.io-index"
