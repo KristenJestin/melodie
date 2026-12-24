@@ -532,6 +532,7 @@ impl Retries {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::stand_in;
     use melodie_core::cover::{self, Tier};
 
     fn env() -> (tempfile::TempDir, Env) {
@@ -597,16 +598,44 @@ mod tests {
     /// A stand-in for `melodie`: a shell script that keeps its input and its pid, then runs
     /// `body`.
     fn program(dir: &Path, body: &str) -> PathBuf {
-        use std::os::unix::fs::PermissionsExt as _;
-        let path = dir.join("melodie");
         let script = format!(
             "#!/bin/sh\necho $$ > {pid}\ncat > {input}\n{body}\n",
             pid = dir.join("pid").display(),
             input = dir.join("input").display(),
         );
-        std::fs::write(&path, script).unwrap();
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
-        path
+        stand_in::melodie(dir, &script)
+    }
+
+    /// Issue #249: a script just written sometimes did not start ("Text file busy") when another
+    /// thread was starting a process.
+    #[test]
+    fn a_script_just_written_starts_while_other_threads_start_processes() {
+        use std::process::Command;
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let dir = tempfile::tempdir().unwrap();
+        let done = AtomicBool::new(false);
+        let rounds = std::thread::scope(|s| {
+            for _ in 0..8 {
+                s.spawn(|| {
+                    while !done.load(Ordering::Relaxed) {
+                        Command::new("true").status().unwrap();
+                    }
+                });
+            }
+            // on a thread of its own: a failure still ends the others
+            let rounds = s.spawn(|| {
+                for n in 0..500 {
+                    let program = stand_in::melodie(dir.path(), "#!/bin/sh\nexit 0\n");
+                    let status = Command::new(&program).status();
+                    let ran = matches!(&status, Ok(s) if s.success());
+                    assert!(ran, "start {n}: {status:?}");
+                }
+            });
+            let rounds = rounds.join();
+            done.store(true, Ordering::Relaxed);
+            rounds
+        });
+        rounds.unwrap();
     }
 
     #[test]

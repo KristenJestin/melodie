@@ -444,16 +444,12 @@ mod tests {
     /// A stand-in for `melodie`: a shell script that keeps its input and its pid, then runs
     /// `body`.
     fn program(dir: &std::path::Path, body: &str) -> std::path::PathBuf {
-        use std::os::unix::fs::PermissionsExt as _;
-        let path = dir.join("melodie");
         let script = format!(
             "#!/bin/sh\necho $$ > {pid}\ncat > {input}\n{body}\n",
             pid = dir.join("pid").display(),
             input = dir.join("input").display(),
         );
-        std::fs::write(&path, script).unwrap();
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
-        path
+        crate::stand_in::melodie(dir, &script)
     }
 
     #[test]

@@ -24,6 +24,8 @@ pub mod reveal;
 #[cfg(test)]
 mod scan;
 pub mod selection;
+#[cfg(test)]
+mod stand_in;
 pub mod table;
 pub mod theme;
 pub mod thumbs;
