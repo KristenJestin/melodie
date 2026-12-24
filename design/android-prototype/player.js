@@ -5,7 +5,7 @@ P.innerHTML = `<div class="full"><header>${ib("ChevronDown", "closep", "Réduire
 <div class="seek" role="slider" tabindex="0" aria-label="Position dans le morceau"><svg><path class="a"/><path class="b"/></svg><i></i></div><div class="tm tn"><span></span><span></span></div>
 <div class="tr"></div></div><div class="ft"></div></div>
 <div class="pan"><div class="hd"><div class="tx"><b class="el"></b><span class="mu el"></span></div><span class="lkb"></span><span class="pbs"></span></div><div class="tabs" role="tablist"></div><div class="pb2"></div></div>
-<div class="mini"><button class="tx" data-a="open" aria-label="Ouvrir le lecteur"><b class="el"></b><span class="mu el"></span></button><span class="lkb"></span><span class="pbs"></span><span class="ln"><i></i></span></div><div class="pc"></div>`
+<div class="mini"><button class="tx" data-a="open" aria-label="Ouvrir le lecteur"><b class="el"></b><span class="mu el"></span></button><span class="dvb"></span><span class="pbs"></span><span class="ln"><i></i></span></div><div class="pc"></div>`
 const E = { full: $(".full", P), pan: $(".pan", P), mini: $(".mini", P), pc: $(".pc", P), slot: $(".slot", P), seek: $(".seek", P), body: $(".pb2", P) }
 let ptab = "file", geo = null
 const measure = () => { if (!ph.offsetWidth) return; let x = 0, y = 0, e = E.slot; while (e && e !== P) { x += e.offsetLeft; y += e.offsetTop; e = e.offsetParent } const sb = E.pan.children[0].offsetTop; geo = { W: ph.offsetWidth, H: ph.offsetHeight, nav: $("nav", ph).offsetHeight, m: { x: 16, y: 8, s: 44, r: 8 }, f: { x, y, s: E.slot.offsetWidth, r: 16 }, c: { x: 20, y: sb + 4, s: 50, r: 10 } }; apply(); wave() }
@@ -52,7 +52,7 @@ function sync(dir = 0) {
   if (lastTxt && lastTxt !== t.id) for (const x of txt) x.animate([{ opacity: 0, transform: `translateX(${(dir || 0) * 16}px)` }, { opacity: 1, transform: "none" }], { duration: dur(240), easing: CURVE })
   if (lastTxt !== t.id) { wave(); if (lastTxt && !calm.matches) $("svg", E.seek).animate([{ transform: "scaleY(.1)" }, { transform: "none" }], { duration: 320, easing: CURVE }) }
   lastTxt = t.id
-  $$(".lkb", P).forEach((e) => put(e, heart(t.id))); put($(".mini .pbs", P), pbtn("ib", 24)); put($(".pan .pbs", P), pbtn("ib", 24))
+  $$(".lkb", P).forEach((e) => put(e, heart(t.id))); put($(".mini .pbs", P), pbtn("ib", 24)); put($(".mini .dvb", P), ib(here() ? "MonitorSpeaker" : dev().icon, "devices", here() ? "Envoyer la musique ailleurs" : `Joue sur ${dev().name}, changer`, here() ? "" : "on")); put($(".pan .pbs", P), pbtn("ib", 24))
   put($(".tr", P), ib("Shuffle", "shuffle", S.shuffle ? "Remettre l’ordre d’origine" : "Aléatoire", S.shuffle ? "on" : "", "", `aria-pressed="${S.shuffle}"`) + ib("SkipBack", "prev", "Précédent", "", "f") + pbtn("pb", 40) + ib("SkipForward", "next", "Suivant", "", "f") + ib(S.repeat === "one" ? "Repeat1" : "Repeat", "repeat", S.repeat === "off" ? "Répéter la file" : S.repeat === "all" ? "Répéter ce morceau" : "Ne plus répéter", S.repeat !== "off" ? "on" : ""))
   put($(".ft", P), `<button class="dev ${here() ? "" : "on"}" data-a="devices">${I(dev().icon, "s")}<span class="el">${dev().name}</span></button><span style="display:flex"><button data-a="pan:paroles">${I("MicVocal", "s")}<span>Paroles</span></button><button data-a="pan:file">${I("ListMusic", "s")}<span>File</span></button></span>`)
   if (pose.q > 0.01 || goal.q) panel()

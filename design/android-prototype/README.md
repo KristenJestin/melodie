@@ -17,6 +17,9 @@ What was accepted, and is not obvious from a capture:
 
 - **Three tabs**: home, search, library.
 - **The player is one sheet**: small bar, full player, then queue, lyrics and credits. It follows the finger, both ways.
+- **Sending the music to another device** is one touch away from every page: a button in the small bar, beside pause, opens the
+  list of the devices and the volume of the one that plays. It takes the icon and the pink of the other device while the
+  music is there. The heart is not in the small bar; it is in the full player, the notification and the lock screen.
 - A swipe on the cover changes the track; in the queue, a handle reorders and a swipe to the left removes.
 - The back gesture follows the finger; the cover travels between a tile and its page.
 - The ground of the player takes a tint of the cover; the buttons keep the pink.
