@@ -8,7 +8,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test } from "node:test"
 import { fileURLToPath } from "node:url"
-import { css, problems } from "./tokens.mjs"
+import { css, problems, theme } from "./tokens.mjs"
 
 const here = fileURLToPath(new URL(".", import.meta.url))
 const tokens = JSON.parse(readFileSync(join(here, "tokens.json"), "utf8"))
@@ -24,7 +24,9 @@ const small = (color = {}) => ({
   text: { body: { size: 13, line: 18, tracking: -0.01 } },
   weight: { medium: 500 },
   space: { 8: 8 },
+  size: { menu: 208 },
   radius: { card: 8 },
+  shadow: { popup: [{ y: 4, blur: 6, spread: -1 }, { y: 2, blur: 4, spread: -2 }] },
   duration: { answer: 100 },
   ease: { out: [0.16, 1, 0.3, 1] },
 })
@@ -193,7 +195,11 @@ test("the CSS holds every token, light and dark", () => {
 
   --space-8: 0.5rem;
 
+  --size-menu: 13rem;
+
   --radius-card: 0.5rem;
+
+  --shadow-popup: 0 0.25rem 0.375rem -0.0625rem var(--shadow), 0 0.125rem 0.25rem -0.125rem var(--shadow);
 
   --duration-answer: 100ms;
 
@@ -204,6 +210,36 @@ test("the CSS holds every token, light and dark", () => {
   --page: #000000;
   --ink: #ffffff;
   --card: var(--page);
+}
+`,
+  )
+})
+
+test("Tailwind's theme names every token and holds no value", () => {
+  assert.equal(
+    theme(small()),
+    `/* Written by design/tokens.mjs from design/tokens.json. Never edit it by hand. */
+@theme inline reference {
+  --color-page: var(--page);
+  --color-ink: var(--ink);
+
+  --text-body: var(--text-body);
+  --text-body--line-height: var(--text-body-line);
+  --text-body--letter-spacing: var(--text-body-tracking);
+
+  --font-weight-medium: var(--weight-medium);
+
+  --spacing-8: var(--space-8);
+
+  --container-menu: var(--size-menu);
+
+  --radius-card: var(--radius-card);
+
+  --shadow-popup: var(--shadow-popup);
+
+  --transition-duration-answer: var(--duration-answer);
+
+  --ease-out: var(--ease-out);
 }
 `,
   )
