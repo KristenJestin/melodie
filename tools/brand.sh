@@ -21,6 +21,7 @@ CONF
 export FONTCONFIG_FILE="$fonts/fonts.conf"
 
 mkdir -p "$brand/png"
+# A size of 32 or less, the day one is needed, is drawn from icon-small.svg.
 for size in 128 256 512; do
     rsvg-convert -w "$size" -h "$size" "$brand/icon.svg" -o "$brand/png/icon-$size.png"
 done
