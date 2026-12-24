@@ -9,7 +9,7 @@ type Classed<Props> = Omit<Props, "class"> & { class?: string }
 /** Solid UI's table, framed as in the prototype. Its rows move to their new place when they are sorted, and leave
  *  when they are removed. */
 const Table = (props: Classed<ComponentProps<"table">>) => (
-  <div data-slot="table-container" class="relative w-full overflow-x-auto rounded-xl border">
+  <div data-slot="table-container" class="relative w-full overflow-x-auto overflow-y-hidden rounded-xl border">
     <table data-slot="table" {...props} class={cn("w-full text-body", props.class)} />
   </div>
 )
