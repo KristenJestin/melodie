@@ -215,7 +215,7 @@ test("the CSS holds every token, light and dark", () => {
   )
 })
 
-test("Tailwind's theme names every token and holds no value", () => {
+test("Tailwind's theme names every token and holds no value but zero", () => {
   assert.equal(
     theme(small()),
     `/* Written by design/tokens.mjs from design/tokens.json. Never edit it by hand. */
@@ -229,6 +229,7 @@ test("Tailwind's theme names every token and holds no value", () => {
 
   --font-weight-medium: var(--weight-medium);
 
+  --spacing-0: 0;
   --spacing-8: var(--space-8);
 
   --container-menu: var(--size-menu);

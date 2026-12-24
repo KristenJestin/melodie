@@ -62,7 +62,7 @@ export function theme({ color, text, weight, space, size, radius, shadow, durati
       `  --text-${key}--letter-spacing: var(--text-${key}-tracking);`,
     ]),
     lines(weight, (key) => `font-weight-${key}`, (key) => `weight-${key}`),
-    lines(space, (key) => `spacing-${key}`, (key) => `space-${key}`),
+    ["  --spacing-0: 0;", ...lines(space, (key) => `spacing-${key}`, (key) => `space-${key}`)],
     lines(size, (key) => `container-${key}`, (key) => `size-${key}`),
     lines(radius, (key) => `radius-${key}`),
     lines(shadow, (key) => `shadow-${key}`),

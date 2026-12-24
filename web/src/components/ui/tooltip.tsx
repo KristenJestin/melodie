@@ -13,7 +13,6 @@ export const Tooltip = (props: { text: string; side?: Side; trigger: (part: obje
     <TooltipPrimitive.TooltipTrigger render={(part) => props.trigger(part)} />
     <TooltipPrimitive.TooltipContent side={props.side ?? "top"} class="pop z-50 w-fit max-w-tooltip rounded-md bg-foreground px-12 py-6 text-small text-background">
       {props.text}
-      <TooltipPrimitive.TooltipArrow class="size-10 rotate-45 bg-foreground data-[side=bottom]:translate-y-1/2 data-[side=left]:-translate-x-1/2 data-[side=right]:translate-x-1/2 data-[side=top]:-translate-y-1/2" />
     </TooltipPrimitive.TooltipContent>
   </TooltipPrimitive.Tooltip>
 )

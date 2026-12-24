@@ -1,4 +1,4 @@
-import { Play } from "lucide"
+import { Play, Shuffle } from "lucide"
 
 import { Icon } from "~/components/icon"
 import { PageTitle } from "~/components/page-title"
@@ -20,8 +20,8 @@ export const Page = () => (
     <main class="h-full overflow-y-auto bg-background">
       <div class="page">
         <PageTitle title={w.title} text={w.text}>
-          <Button>{w.shuffle}</Button>
           <Button variant="primary"><Icon of={Play} fill />{w.play}</Button>
+          <Button><Icon of={Shuffle} />{w.shuffle}</Button>
         </PageTitle>
         <Marks />
         <Buttons />

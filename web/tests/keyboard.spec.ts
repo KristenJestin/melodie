@@ -10,9 +10,6 @@ const focused = (page: Page) =>
   })
 
 test("the keyboard alone reaches everything, and the focus is seen", async ({ page }) => {
-  // What can be used, whatever a component does of the Tab key.
-  const expected = await page.locator("main").evaluate((main) => main.querySelectorAll("button:not(:disabled), input:not(:disabled)").length)
-  expect(expected).toBeGreaterThan(40)
   const pink = await page.evaluate(() => {
     const probe = document.body.appendChild(document.createElement("i"))
     probe.style.color = "var(--ring)"
@@ -20,14 +17,18 @@ test("the keyboard alone reaches everything, and the focus is seen", async ({ pa
     probe.remove()
     return color
   })
-  const reached = new Set<number>()
-  for (let i = 0; i < expected; i++) {
+  let reached = 0
+  for (;;) {
     await page.keyboard.press("Tab")
+    if (await page.evaluate(() => document.activeElement === document.body)) break
     const now = await focused(page)
     expect(now, `the focus on "${now.name}"`).toMatchObject({ ring: true, color: pink })
-    reached.add(await page.evaluate(() => [...document.querySelectorAll("*")].indexOf(document.activeElement!)))
+    await page.evaluate(() => document.activeElement!.setAttribute("data-reached", ""))
+    expect(++reached, "it goes round").toBeLessThan(100)
   }
-  expect(reached.size).toBe(expected)
+  expect(reached).toBeGreaterThan(40)
+  const missed = await page.locator(":is(button, input, a, [tabindex]):not(:disabled, [tabindex='-1'], [data-reached])").evaluateAll((all) => all.map((one) => one.outerHTML.slice(0, 200)))
+  expect(missed).toEqual([])
 })
 
 test("a menu opens, moves and closes with the keyboard, and gives the focus back", async ({ page }) => {

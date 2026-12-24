@@ -27,7 +27,8 @@ for (const theme of ["light", "dark"] as const) {
   test.describe(theme, () => {
     test.use({ colorScheme: theme })
 
-    test("every component at rest, and the whole page", async ({ page }) => {
+    test("every component at rest", async ({ page }) => {
+      await page.setViewportSize({ width: 1280, height: 1600 })
       for (const name of ["Mark", "Button", "Input", "Slider", "Cover", "Table", "Empty"]) {
         await shown(page, name).scrollIntoViewIfNeeded()
         await page.waitForTimeout(600)
@@ -79,16 +80,20 @@ for (const theme of ["light", "dark"] as const) {
     })
 
     test("the tooltips, and an icon that is on", async ({ page }) => {
+      const beside = async () => {
+        const box = (await shown(page, "Tooltip").boundingBox())!
+        return page.screenshot({ clip: { x: box.x - 60, y: box.y, width: 460, height: box.height } })
+      }
       const states: [string, Buffer][] = []
       for (const [i, side] of ["top", "bottom", "left", "right"].entries()) {
         await shown(page, "Tooltip").getByRole("button").nth(i).hover()
         await page.waitForTimeout(1200)
-        states.push([side, await shown(page, "Tooltip").screenshot()])
+        states.push([side, await beside()])
       }
       await shown(page, "Tooltip").getByRole("button").first().click()
       await page.mouse.move(0, 0)
       await page.waitForTimeout(400)
-      states.push(["liked", await shown(page, "Tooltip").screenshot()])
+      states.push(["liked", await beside()])
       await sheet(page, file(theme, "tooltip"), states)
     })
 
@@ -154,6 +159,7 @@ for (const theme of ["light", "dark"] as const) {
     })
 
     test("the text at 200 %", async ({ page }) => {
+      await page.setViewportSize({ width: 1280, height: 1800 })
       await page.evaluate(() => (document.documentElement.style.fontSize = "200%"))
       for (const name of ["Mark", "Button", "Input", "Slider", "Cover", "Table", "Empty"]) {
         await shown(page, name).scrollIntoViewIfNeeded()
@@ -190,6 +196,11 @@ for (const theme of ["light", "dark"] as const) {
         await page.waitForTimeout(300)
         states.push(["focus", await around(page, button)])
       }
+      const waiting = shown(page, "Button").locator("[data-name=waiting]")
+      for (const button of await waiting.getByRole("button").all()) await button.click()
+      await page.mouse.move(0, 0)
+      await page.waitForTimeout(900)
+      states.push(["waiting", await around(page, waiting)])
       await sheet(page, file(theme, "button-states"), states)
     })
   })

@@ -6,10 +6,13 @@ import { duration, onStill, still } from "~/lib/motion"
 
 const sizes = { 16: "size-16", 24: "size-24", 32: "size-32", 40: "size-40", 56: "size-56", 64: "size-64" }
 const colours = { ink: "stroke-foreground", pink: "stroke-primary", faint: "stroke-track" }
+// On a button, which may be pink itself: the colour of its words, and what is not pink is fainter.
+const oneColour = { ink: "stroke-current opacity-40", pink: "stroke-current", faint: "stroke-current opacity-25" }
 
 type MarkProps = {
   size?: keyof typeof sizes
   class?: string
+  oneColour?: boolean
   /** 0 to 1, for the state `progress`. */
   progress?: number
 } & (
@@ -24,7 +27,7 @@ export const Mark = (props: MarkProps) => {
   const [begun, setBegun] = createSignal(false)
   let drawing: ReturnType<typeof draw> | undefined
   onSettled(() => {
-    drawing = draw(svg, () => props.size ?? 24, () => setBegun(true))
+    drawing = draw(svg, () => props.size ?? 24, props.oneColour ? oneColour : colours, () => setBegun(true))
     drawing.go(props.state ?? "rest", props.progress ?? 0)
     return drawing.stop
   })
@@ -53,7 +56,7 @@ const tick = () => {
   if (moving.size) frame ||= requestAnimationFrame(tick)
 }
 
-function draw(svg: SVGSVGElement, size: () => number, onBegin: () => void) {
+function draw(svg: SVGSVGElement, size: () => number, palette: typeof colours, onBegin: () => void) {
   let state: MarkState | undefined
   let since = 0
   let visible = false
@@ -88,7 +91,7 @@ function draw(svg: SVGSVGElement, size: () => number, onBegin: () => void) {
     wanted.forEach(({ d, colour, opacity, width }, i) => {
       const path = svg.children[i]
       path.setAttribute("d", d)
-      path.setAttribute("class", colours[colour])
+      path.setAttribute("class", palette[colour])
       path.setAttribute("stroke-opacity", String(opacity))
       path.setAttribute("stroke-width", String(width))
       path.setAttribute("stroke-linejoin", "round")

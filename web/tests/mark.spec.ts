@@ -65,6 +65,22 @@ test("a wait over 400 ms shows the loading, and its word", async ({ page }) => {
   await expect.poll(async () => furthest(await heights(line(page)).then((all) => all.slice(0, 60)), rest.slice(0, 60))).toBeGreaterThan(5)
 })
 
+test("a button that waits shows the mark after 400 ms, and keeps its size and its name", async ({ page }) => {
+  const button = shown(page, "Button").locator("[data-name=waiting]").getByRole("button", { name: "Enregistrer" }).first()
+  const before = await button.boundingBox()
+  const early = await button.evaluate(async (one) => {
+    ;(one as HTMLButtonElement).click()
+    const start = performance.now()
+    while (performance.now() - start < 300) await new Promise(requestAnimationFrame)
+    return { paths: one.querySelectorAll("[data-slot=mark] path").length, words: getComputedStyle(one.querySelector("span")!).opacity }
+  })
+  expect(early).toEqual({ paths: 0, words: "1" })
+  await expect(button.locator("[data-slot=mark] path")).not.toHaveCount(0)
+  await expect(button).toHaveAttribute("aria-disabled", "true")
+  const after = await button.boundingBox()
+  expect([after!.width, after!.height]).toEqual([before!.width, before!.height])
+})
+
 test("a mark out of the screen is not drawn", async ({ page }) => {
   const playing = shown(page, "Table").locator("[data-slot=mark] svg")
   await expect(playing).not.toBeInViewport()
@@ -98,6 +114,8 @@ test.describe("with reduce motion", () => {
     await line(page).scrollIntoViewIfNeeded()
     const rest = await heights(line(page))
     const all = shown(page, "Mark")
+    // Past the 400 ms of those that load.
+    await page.waitForTimeout(700)
     const before = await all.locator("svg").evaluateAll((marks) => marks.map((mark) => mark.innerHTML))
     await page.waitForTimeout(300)
     expect(await all.locator("svg").evaluateAll((marks) => marks.map((mark) => mark.innerHTML))).toEqual(before)

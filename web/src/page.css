@@ -19,6 +19,10 @@
 }
 
 @layer base {
+  /* What takes the focus is not left under the title that stays. */
+  main {
+    scroll-padding-top: var(--space-64);
+  }
   /* It sticks with all but its last line above the edge: its height never changes, so nothing under it jumps. */
   .page-title {
     display: flex;

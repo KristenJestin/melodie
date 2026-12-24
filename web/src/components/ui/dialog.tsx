@@ -60,7 +60,7 @@ const DialogFooter = (props: Classed<ComponentProps<"div">>) => (
 )
 
 const DialogTitle = (props: Classed<ComponentProps<typeof DialogPrimitive.DialogTitle>>) => (
-  <DialogPrimitive.DialogTitle {...props} class={cn("pr-32 text-section font-medium", props.class)} />
+  <DialogPrimitive.DialogTitle {...props} class={cn("pr-32 text-section leading-none font-medium", props.class)} />
 )
 
 const DialogDescription = (props: Classed<ComponentProps<typeof DialogPrimitive.DialogDescription>>) => (

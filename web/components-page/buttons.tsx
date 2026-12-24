@@ -7,8 +7,8 @@ import { words } from "~/lib/language"
 import { Shown } from "./shown"
 
 const w = words({
-  fr: { primary: "Écouter", neutral: "Annuler", ghost: "Retour", destructive: "Supprimer", more: "Autres actions" },
-  en: { primary: "Play", neutral: "Cancel", ghost: "Back", destructive: "Delete", more: "More actions" },
+  fr: { primary: "Écouter", neutral: "Annuler", ghost: "Retour", destructive: "Supprimer", more: "Autres actions", save: "Enregistrer" },
+  en: { primary: "Play", neutral: "Cancel", ghost: "Back", destructive: "Delete", more: "More actions", save: "Save" },
 })
 const variants = ["primary", "neutral", "ghost", "destructive"] as const
 
@@ -32,6 +32,10 @@ export const Buttons = () => (
           </div>
         )}
       </For>
+      {/* Pressed, they wait for an answer that never comes. */}
+      <div data-name="waiting" class="flex flex-wrap items-center gap-12">
+        <For each={variants}>{(variant) => <Button variant={variant} onClick={() => new Promise(() => {})}>{w.save}</Button>}</For>
+      </div>
     </div>
   </Shown>
 )

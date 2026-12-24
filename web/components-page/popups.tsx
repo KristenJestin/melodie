@@ -52,10 +52,10 @@ export const Dialogs = () => (
           <DialogTitle>{w.invite}</DialogTitle>
           <DialogDescription>{w.inviteText}</DialogDescription>
           <Input label={w.name} placeholder="Camille" />
-          <DialogFooter>
+          <div class="flex flex-wrap justify-end gap-8">
             <DialogClose render={(part) => <Button {...part} variant="ghost" />}>{w.cancel}</DialogClose>
             <DialogClose render={(part) => <Button {...part} variant="primary" />}><Icon of={Copy} />{w.copy}</DialogClose>
-          </DialogFooter>
+          </div>
         </DialogContent>
       </Dialog>
       <Dialog>
