@@ -19,7 +19,7 @@ bindgen = ["uniffi/cli", "uniffi/cargo-metadata"]
 
 [dependencies]
 anyhow = "1"
-melodie-core = { path = "../../core" }
+melodie-core = { path = "../../core", default-features = false }
 rusqlite = { version = "0.37", features = ["bundled"] }
 thiserror = "2"
 uniffi = { version = "0.33", default-features = false, features = ["macro-scaffolding"] }

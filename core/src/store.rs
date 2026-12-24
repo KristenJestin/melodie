@@ -1,17 +1,24 @@
 //! Ce que le module garde entre deux lancements : réglages non secrets
 //! (`config.toml`), secret dans le trousseau (Secret Service), dernier refus connu.
+//!
+//! What reads or writes the keyring is behind the feature `keyring`.
 
+#[cfg(feature = "keyring")]
 use crate::api::Creds;
 use crate::env::Env;
-use anyhow::{Context, Result, anyhow};
-use secret_service::EncryptionType;
-use secret_service::blocking::SecretService;
+#[cfg(feature = "keyring")]
+use anyhow::anyhow;
+use anyhow::{Context, Result};
+#[cfg(feature = "keyring")]
+use secret_service::{EncryptionType, blocking::SecretService};
 use serde::{Deserialize, Serialize};
+#[cfg(feature = "keyring")]
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 /// Valeur de l'attribut `service` des secrets de ce module.
+#[cfg(feature = "keyring")]
 pub const SERVICE: &str = "melodie";
 
 /// `~/.config/melodie/config.toml` : adresse et utilisateur, rien de secret.
@@ -72,10 +79,12 @@ pub fn write_atomic(path: &Path, data: &[u8]) -> Result<()> {
     std::fs::rename(&tmp, path).with_context(|| format!("remplacement de {}", path.display()))
 }
 
+#[cfg(feature = "keyring")]
 fn ss_err(e: secret_service::Error) -> anyhow::Error {
     anyhow!("trousseau (Secret Service) : {e}")
 }
 
+#[cfg(feature = "keyring")]
 fn attrs(url: Option<&str>) -> HashMap<&str, &str> {
     let mut a = HashMap::from([("service", SERVICE)]);
     if let Some(u) = url {
@@ -86,8 +95,10 @@ fn attrs(url: Option<&str>) -> HashMap<&str, &str> {
 
 /// Réservé aux tests : si `MELODIE_TEST_SECRET` est défini, il désigne un
 /// fichier qui tient lieu de trousseau (jamais le vrai trousseau).
+#[cfg(feature = "keyring")]
 pub const TEST_SECRET_VAR: &str = "MELODIE_TEST_SECRET";
 
+#[cfg(feature = "keyring")]
 fn test_secret_file() -> Option<PathBuf> {
     std::env::var_os(TEST_SECRET_VAR)
         .filter(|v| !v.is_empty())
@@ -95,6 +106,7 @@ fn test_secret_file() -> Option<PathBuf> {
 }
 
 /// Range le secret `{"u","t","s"}` dans le trousseau, en remplaçant l'ancien.
+#[cfg(feature = "keyring")]
 pub fn save_secret(url: &str, creds: &Creds) -> Result<()> {
     if let Some(f) = test_secret_file() {
         return write_atomic(&f, &serde_json::to_vec(creds)?);
@@ -115,6 +127,7 @@ pub fn save_secret(url: &str, creds: &Creds) -> Result<()> {
 }
 
 /// Lit le secret du serveur `url`, `None` s'il n'y en a pas.
+#[cfg(feature = "keyring")]
 pub fn load_secret(url: &str) -> Result<Option<Creds>> {
     if let Some(f) = test_secret_file() {
         return Ok(std::fs::read(&f)
@@ -137,6 +150,7 @@ pub fn load_secret(url: &str) -> Result<Option<Creds>> {
 }
 
 /// Supprime les secrets de ce module (tous serveurs). Renvoie leur nombre.
+#[cfg(feature = "keyring")]
 pub fn delete_secrets() -> Result<usize> {
     if let Some(f) = test_secret_file() {
         return Ok(usize::from(std::fs::remove_file(&f).is_ok()));
