@@ -10,14 +10,14 @@ export type Point = readonly [x: number, y: number, half: number]
 export type Span = readonly [from: number, to: number, colour: "ink" | "pink" | "faint", opacity?: number]
 export type Pose = { points: Point[]; spans: Span[] }
 
-export const STEPS = 180
+const STEPS = 180
 const BASE = 72 // the line both feet stand on
 const CUT = 0.44 // where the ink ends and the pink begins, as a part of the length
 const HALF = 4.8 // half the width of the line
 
 const clamp = (x: number) => Math.min(1, Math.max(0, x))
 const ease = (x: number) => ((x = clamp(x)) < 0.5 ? 4 * x ** 3 : 1 - (-2 * x + 2) ** 3 / 2)
-export const mix = (a: number, b: number, x: number) => a + (b - a) * x
+const mix = (a: number, b: number, x: number) => a + (b - a) * x
 const bell = (u: number, at: number, wide: number) => Math.exp(-(((u - at) / wide) ** 2))
 // An invented level, between about 0 and 1: the drawing never reads the sound.
 const level = (i: number, t: number) => 0.5 + 0.28 * Math.sin(t * 5.1 + i * 1.9) + 0.22 * Math.sin(t * 8.3 + i * 3.1)

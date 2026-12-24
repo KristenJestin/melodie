@@ -40,7 +40,6 @@ const Button = (props: ButtonProps) => {
   const rest = omit(props, "class", "variant", "size", "render")
   return (
     <ButtonPrimitive.Button
-      data-variant={props.variant ?? "neutral"}
       pendingAnnouncement={w.waiting}
       {...rest}
       class={cn(buttonVariants({ variant: props.variant, size: props.size }), props.class)}
@@ -65,4 +64,4 @@ const Button = (props: ButtonProps) => {
   )
 }
 
-export { Button, buttonVariants, type ButtonProps }
+export { Button, type ButtonProps }

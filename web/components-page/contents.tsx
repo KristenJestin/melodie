@@ -110,7 +110,7 @@ export const Empties = () => (
 
 export const Covers = () => (
   <Shown name="Cover">
-    <div class="flex items-end gap-24">
+    <div class="flex flex-wrap items-end gap-24">
       <For each={[64, 48, 40, 36, 32] as const}>{(size) => <Cover src={waves} size={size} />}</For>
       <Cover src={sun} size={64} round />
       <Cover size={64} />
