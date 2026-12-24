@@ -59,3 +59,4 @@ fn version_comes_from_the_build_not_from_cargo_toml() {
     let expected = option_env!("MELODIE_VERSION").unwrap_or("0.0.0-dev");
     assert_eq!(said, format!("melodie-desktop {expected}\n"));
 }
+// trial
