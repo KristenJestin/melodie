@@ -46,17 +46,19 @@ repository; nothing of it lives here.
 | `core/` | the local copy, sync, search, mixes, playlists, the socket's messages; shared by every application | `melodie-core` |
 | `desktop/player/` | the daemon and the command line, the program `melodie` | `melodie-desktop-player` |
 | `desktop/window/` | the window (GPUI) | `melodie-desktop` |
+| `server/` | the server: one module per part in `server/src/parts/`, with its routes and its migrations; `openapi.json` is generated | `melodie-server` |
 | `docs/` | the pages above | |
 | `tools/`, `dist/`, `.github/` | checks, packaging, install, CI | |
 
-To come, each with its issue: `protocol/`, `server/`, `web/`, `android/`, `design/`.
+To come, each with its issue: `protocol/`, `web/`, `android/`, `design/`.
 
 ## Commands
 
 ```
 cargo build
 npm ci --ignore-scripts                 # once: the tests of the beta's version run semantic-release
-cargo test
+cargo test                              # the desktop; the server is always named:
+cargo test -p melodie-server            # needs initdb and postgres, starts its own
 cargo clippy --all-targets -- -D warnings
 cargo fmt --check
 tools/commit-message.sh --range origin/dev..HEAD
