@@ -59,6 +59,7 @@ jobs:
           yes | "$tools/sdkmanager" --install emulator "$IMAGE" > /dev/null
           echo no | "$tools/avdmanager" create avd --name trial --package "$IMAGE"
       - name: Start the emulator
+        id: start
         timeout-minutes: 10
         run: |
           nohup "$ANDROID_HOME/emulator/emulator" -avd trial -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect > "$RUNNER_TEMP/emulator.log" 2>&1 &
@@ -70,7 +71,7 @@ jobs:
         timeout-minutes: 10
         run: android/instrumented-tests.sh x86_64
       - name: What the emulator said
-        if: failure()
+        if: failure() && steps.start.outcome != 'skipped'
         timeout-minutes: 5
         run: |
           tail -n 50 "$RUNNER_TEMP/emulator.log"
