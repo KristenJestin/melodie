@@ -1,0 +1,10 @@
+# What a known flaw comes in by, and the check that looks for it. Nothing else asks for this part: a flaw
+# published overnight stops no unrelated pull request, no push, no beta and no release.
+Cargo.lock
+package-lock.json
+web/package-lock.json
+deny.toml
+osv-scanner.toml
+.github/dependencies/
+.github/workflows/dependencies.yml
+.github/workflows/dependencies-weekly.yml

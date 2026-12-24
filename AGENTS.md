@@ -173,6 +173,11 @@ everything, and so does a path no rule names. A part is `.github/parts/<part>.pa
 it) and `.github/workflows/<part>.yml` (its checks); `ci.yml` has a place for each part to come, a job and
 a line in the `needs` of `verify`. A crate no part tests makes `verify` red.
 
+**Known flaws**: a pull request that changes a lockfile is red when a dependency has one, or a licence
+`AGPL-3.0-only` cannot take (`.github/dependencies/`); nothing else runs that check. Each week `dev` is looked at, and
+what is found goes to one issue in `Feedback`. A flaw is accepted for a time in `deny.toml` or
+`osv-scanner.toml`, with its reason and an end date.
+
 ### The tracker
 
 - **Issues are the tickets, and a ticket stands alone**, in English, with no local path: the what,

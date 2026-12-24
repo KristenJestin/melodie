@@ -1,0 +1,37 @@
+# What cargo-deny refuses in Cargo.lock: known flaws, and licences AGPL-3.0-only cannot take.
+# Run by .github/dependencies/check.sh; osv-scanner.toml is the same for the JavaScript lockfiles.
+
+[graph]
+all-features = true
+
+[advisories]
+unsound = "all"
+# A flaw accepted for a time: its id, why, and the date after which it is refused again. The three are
+# required, .github/dependencies/accepted.py checks it.
+#   { id = "RUSTSEC-2026-0001", reason = "why it does not reach us", expiry = "2027-01-31" }
+ignore = []
+
+[licenses]
+include-dev = true
+# Each can be part of a program under AGPL-3.0-only. What is not here is refused.
+allow = [
+    "0BSD",
+    "AGPL-3.0-only",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "CC0-1.0",
+    "ISC",
+    "MIT",
+    "MPL-2.0",
+    "Unicode-3.0",
+    "Zlib",
+]
+exceptions = [
+    # Its section 3 lets it be taken under the GPL, version 2 or any later one.
+    { crate = "libmpv2", allow = ["LGPL-2.1"] },
+    { crate = "libmpv2-sys", allow = ["LGPL-2.1"] },
+    # A licence for data, here the list of root certificates: it asks only that its text is passed on.
+    { crate = "webpki-roots", allow = ["CDLA-Permissive-2.0"] },
+]

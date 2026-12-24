@@ -1,0 +1,9 @@
+# The flaws accepted for a time in the JavaScript lockfiles, read by osv-scanner. Run by
+# .github/dependencies/check.sh; deny.toml is the same for Cargo.lock.
+#
+# Each has its id, why, and the date after which it is refused again. The three are required,
+# .github/dependencies/accepted.py checks it.
+#   [[IgnoredVulns]]
+#   id = "GHSA-xxxx-xxxx-xxxx"
+#   reason = "why it does not reach us"
+#   effectiveUntil = 2027-01-31

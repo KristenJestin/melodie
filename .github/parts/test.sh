@@ -7,7 +7,7 @@ set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 failed=0
 
-# touches <scenario> <the parts expected, "everything" or "nothing"> <path>...
+# touches <scenario> <the parts expected, "everything", "everything and the flaws" or "nothing"> <path>...
 touches() {
   local scenario=$1 expected=$2 json
   shift 2
@@ -17,7 +17,8 @@ touches() {
     json=$(printf '%s\0' "$@" | "$here/touched.sh")
   fi
   case "$expected" in
-    everything) expected=$(jq -r 'keys | join(" ")' <<< "$json") ;;
+    everything) expected=$(jq -r 'keys - ["dependencies"] | join(" ")' <<< "$json") ;;
+    'everything and the flaws') expected=$(jq -r 'keys | join(" ")' <<< "$json") ;;
     nothing) expected='' ;;
   esac
   report "$scenario" "$expected" "$(jq -r '[to_entries[] | select(.value).key] | sort | join(" ")' <<< "$json")"
@@ -76,14 +77,18 @@ touches 'the page CI follows tests the image' image docs/server-install.md
 touches 'docs/ beside a part tests the part' window docs/product.md desktop/window/src/main.rs
 touches 'two parts are both tested' 'player window' desktop/window/src/main.rs desktop/player/src/main.rs
 touches 'tools/ and dist/ test the player' player tools/package.sh dist/install.sh
-touches 'what semantic-release reads tests the player' player package.json package-lock.json .releaserc.json
+touches 'what semantic-release reads tests the player' player package.json .releaserc.json
 touches 'design/ alone tests the tokens' design design/tokens.json
 touches 'the CSS written from the tokens tests them and the web' 'design web' web/src/tokens.css
 touches 'the theme written from the tokens tests them and the web' 'design web' web/src/theme.css
-touches 'web/ alone tests the web' web web/src/main.tsx web/package-lock.json
+touches 'web/ alone tests the web' web web/src/main.tsx web/package.json
 touches 'the numbers of the mark test the web' 'design web' design/poses.json
 touches 'the list of system libraries tests everything' everything tools/install-build-libraries.sh
-touches 'Cargo.lock tests everything' everything Cargo.lock
+touches 'Cargo.lock tests everything and asks for the flaws' 'everything and the flaws' Cargo.lock
+touches 'the lockfile of the root asks for the flaws' 'dependencies player' package-lock.json
+touches 'the lockfile of the web asks for the flaws' 'dependencies web' web/package-lock.json
+touches 'a flaw accepted for a time asks for the flaws alone' dependencies deny.toml osv-scanner.toml
+touches 'the check of the flaws asks for them' 'everything and the flaws' .github/dependencies/check.sh
 touches 'the root Cargo.toml tests everything' everything Cargo.toml
 touches '.github/ tests everything' everything .github/workflows/window.yml
 touches 'protocol/ tests everything' everything protocol/src/lib.rs
@@ -91,7 +96,7 @@ touches 'a path no rule names tests everything' everything something/new.txt
 touches 'a path no rule names is not hidden by the others' everything docs/product.md something/new.txt desktop/window/src/main.rs
 touches 'a name that only starts like a rule is unknown' everything docs.txt
 touches 'a path with spaces and a line break is read whole' everything $'new\ndocs/a page.md'
-touches 'no path known tests everything' everything
+touches 'no path known (a push, a release) tests everything, never the flaws' everything
 
 both='{"core":true,"window":true}'
 one='{"core":true,"window":false}'
