@@ -1,0 +1,71 @@
+# Temporary, for the issue 261: who takes the port 443 of a runner. Not to be merged.
+name: port-443
+
+on:
+  push:
+    branches: [fix/261-port-443]
+
+permissions:
+  contents: read
+
+jobs:
+  look:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+        copy: [1, 2, 3, 4, 5, 6]
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - name: The machine as it is given
+        if: always()
+        timeout-minutes: 5
+        run: |
+          uname -r
+          sysctl net.ipv4.ip_local_port_range net.ipv4.ip_unprivileged_port_start net.ipv4.ip_local_reserved_ports
+          grep -rnE 'port_range|unprivileged_port|reserved_ports' /etc/sysctl.conf /etc/sysctl.d /usr/lib/sysctl.d /run/sysctl.d 2> /dev/null || true
+          docker version --format '{{.Server.Version}}'
+          cat /etc/docker/daemon.json || true
+          ss -V
+          echo '--- listening'
+          sudo ss -Hltunp
+          echo '--- every TCP socket'
+          sudo ss -Htanp
+          echo '--- services'
+          systemctl list-units --type=service --state=running --no-legend --plain
+      - name: The local ports given to connections going out
+        if: always()
+        timeout-minutes: 5
+        run: |
+          python3 - <<'END'
+          import socket
+          server = socket.create_server(('127.0.0.1', 0), backlog=512)
+          ports = []
+          for _ in range(20000):
+              client = socket.create_connection(server.getsockname())
+              ports.append(client.getsockname()[1])
+              peer, _ = server.accept()
+              client.close(); peer.close()
+          print('lowest', min(ports), 'highest', max(ports), 'under 1024:', sum(p < 1024 for p in ports), '443:', ports.count(443))
+          END
+      - name: Take the port 443 again and again, with connections going out
+        if: always()
+        timeout-minutes: 15
+        run: |
+          docker pull --quiet caddy:2.11.9-alpine
+          (while true; do sudo ss -Htanp 'sport = :443' | sed "s/^/$(date +%T.%N) /"; sleep 0.1; done) > "$RUNNER_TEMP/seen" &
+          for _ in 1 2 3 4; do (while true; do curl -s -o /dev/null -m 5 https://github.com/robots.txt || true; done) & done
+          refused=0
+          for n in $(seq 100); do
+            if ! docker run --detach --name taker --publish 443:443 caddy:2.11.9-alpine > "$RUNNER_TEMP/out" 2>&1; then
+              refused=$((refused + 1))
+              echo "refused at the try $n"; cat "$RUNNER_TEMP/out"
+              sudo ss -tanpoe 'sport = :443'
+              sudo ss -Htanp --bound-inactive || true
+            fi
+            docker rm --force taker > /dev/null
+          done
+          echo "refused: $refused of 100"
+          echo '--- seen on 443'
+          grep -v docker "$RUNNER_TEMP/seen" | sort -u -k 6 | head -n 40 || true
+          kill $(jobs -p) || true
