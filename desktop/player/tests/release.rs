@@ -1,7 +1,7 @@
 //! The release scripts, run for real on stand-in programs: the archive `tools/package.sh` makes, the
-//! `install.sh` inside it and the version of a beta. Nothing here touches the real `~/.local`, the
-//! real configuration or a running player: every install goes into a temporary prefix, with the
-//! stand-ins standing for the older player too.
+//! `install.sh` inside it, the version of a beta and the check of a commit message. Nothing here
+//! touches the real `~/.local`, the real configuration or a running player: every install goes
+//! into a temporary prefix, with the stand-ins standing for the older player too.
 
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
@@ -513,5 +513,65 @@ fn nobody_commits_on_main_dev_or_a_stable_line_directly() {
     }
     for branch in ["fix/12-stable", "feat/3-dev"] {
         assert!(allowed(branch), "{branch}");
+    }
+}
+
+/// What `tools/commit-message.sh` says of `message`, the two ways it is called: on a file (the
+/// `commit-msg` hook, the title of a pull request) and on the commits of a range (CI).
+fn judged(message: &str) -> [Output; 2] {
+    let repo = dev_after(&[], &[message]);
+    let file = repo.path().join("message");
+    fs::write(&file, format!("{message}\n")).unwrap();
+    let judge = |args: &[&str]| {
+        Command::new(root().join("tools/commit-message.sh"))
+            .args(args)
+            .env_remove("GIT_DIR")
+            .env_remove("GIT_WORK_TREE")
+            .env_remove("GIT_INDEX_FILE")
+            .current_dir(repo.path())
+            .output()
+            .unwrap()
+    };
+    [
+        judge(&[file.to_str().unwrap()]),
+        judge(&["--range", "main..dev"]),
+    ]
+}
+
+#[test]
+fn a_bang_in_a_commit_subject_is_refused_and_the_message_names_the_footer() {
+    let footer = "feat(web)!: a\n\nBREAKING CHANGE: b.";
+    for message in ["feat(web)!: new", "feat(web)!: a", "feat!: a", footer] {
+        for output in judged(message) {
+            let said = String::from_utf8(output.stderr).unwrap();
+            assert_eq!(output.status.code(), Some(1), "{message:?}: {said}");
+            assert!(said.contains("BREAKING CHANGE:"), "{message:?}: {said}");
+        }
+    }
+}
+
+#[test]
+fn a_plain_commit_subject_is_accepted_with_and_without_a_breaking_change_footer() {
+    let footer = "feat(web): a\n\nWhy.\n\nBREAKING CHANGE: b.";
+    for message in ["feat(web): new", "feat(web): a", "feat(web): a!", footer] {
+        for output in judged(message) {
+            let said = String::from_utf8(output.stderr).unwrap();
+            assert!(output.status.success(), "{message:?}: {said}");
+        }
+    }
+}
+
+#[test]
+fn the_commit_subjects_git_writes_itself_are_accepted() {
+    for message in [
+        "Merge branch 'dev' into feat/1-a",
+        "Revert \"feat(web)!: a\"",
+        "fixup! feat(web): a",
+        "squash! feat(web): a",
+    ] {
+        for output in judged(message) {
+            let said = String::from_utf8(output.stderr).unwrap();
+            assert!(output.status.success(), "{message:?}: {said}");
+        }
     }
 }
