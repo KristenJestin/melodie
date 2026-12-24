@@ -1,0 +1,6 @@
+# Every part: what they all build with, and the contract they all speak.
+.github/
+Cargo.lock
+Cargo.toml
+protocol/
+tools/install-build-libraries.sh

@@ -1,0 +1,27 @@
+# The checks of `desktop/window/`, called by ci.yml. No screen here: the tests click in a window
+# without one.
+name: window
+
+on:
+  workflow_call:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        timeout-minutes: 5
+      # The one list of system libraries, shared with the player, the release and beta builds.
+      - run: tools/install-build-libraries.sh
+        timeout-minutes: 15
+      - run: rustup component add rustfmt clippy
+        timeout-minutes: 5
+      - run: cargo fmt -p melodie-desktop --check
+        timeout-minutes: 5
+      - run: cargo clippy -p melodie-desktop --all-targets --locked -- -D warnings
+        timeout-minutes: 15
+      - run: cargo test -p melodie-desktop --locked
+        timeout-minutes: 20
+      # The window builds on upstream GPUI too, from the same source (docs/gui-toolkit.md).
+      - run: cargo check -p melodie-desktop --no-default-features --locked
+        timeout-minutes: 15

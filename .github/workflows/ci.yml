@@ -11,6 +11,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        timeout-minutes: 5
         with:
           fetch-depth: 0
       # Without a `before` (a run started by hand), every commit of the branch is checked.
@@ -20,6 +21,7 @@ jobs:
       # stable line either: it starts on a released version, whose commits were judged the same way.
       - name: Check the Angular commit convention
         if: github.base_ref != 'main' && github.ref != 'refs/heads/main' && !github.event.created
+        timeout-minutes: 5
         run: |
           base="${{ github.event.pull_request.base.sha || github.event.before }}"
           head="${{ github.event.pull_request.head.sha || github.sha }}"
@@ -31,28 +33,97 @@ jobs:
       # A pull request is squashed: its title becomes the commit subject.
       - name: Check the title of the pull request
         if: github.event_name == 'pull_request'
+        timeout-minutes: 5
         env:
           TITLE: ${{ github.event.pull_request.title }}
         run: |
           printf '%s\n' "$TITLE" > "$RUNNER_TEMP/title"
           tools/commit-message.sh "$RUNNER_TEMP/title"
 
-  # No sound card, no server and no session bus here: the suites run against fakes (see AGENTS.md, Testing).
+  # Which parts are touched: `.github/parts/<part>.paths` says by which paths.
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      parts: ${{ steps.touched.outputs.parts }}
+    steps:
+      - uses: actions/checkout@v4
+        timeout-minutes: 5
+        with:
+          fetch-depth: 2
+      # Only a pull request into `dev` is built by parts, from what its merge commit (what GitHub
+      # checks out) changes in `dev`. Everything else gives no path, which builds everything: a push,
+      # a run by hand, a release, and a pull request into another branch, which keeps its green checks
+      # when it is turned to `dev`.
+      - name: The parts touched
+        id: touched
+        timeout-minutes: 5
+        shell: bash
+        run: |
+          paths="$RUNNER_TEMP/paths"
+          : > "$paths"
+          if [ "$GITHUB_EVENT_NAME" = pull_request ] && [ "$GITHUB_BASE_REF" = dev ] && git rev-parse --verify --quiet HEAD^2; then
+            git diff --name-only --no-renames -z HEAD^1 HEAD > "$paths"
+          fi
+          tr '\0' '\n' < "$paths"
+          parts=$(.github/parts/touched.sh < "$paths")
+          echo "$parts"
+          echo "parts=$parts" >> "$GITHUB_OUTPUT"
+
+  # One job per part, named like its list of paths, and its checks in a workflow file of its own. A
+  # new part adds `.github/parts/<part>.paths`, `.github/workflows/<part>.yml`, its job here and its
+  # name in the `needs` of `verify`, both under its comment: two parts added at once do not conflict.
+  core:
+    needs: changes
+    if: fromJSON(needs.changes.outputs.parts).core
+    uses: ./.github/workflows/core.yml
+
+  player:
+    needs: changes
+    if: fromJSON(needs.changes.outputs.parts).player
+    uses: ./.github/workflows/player.yml
+
+  window:
+    needs: changes
+    if: fromJSON(needs.changes.outputs.parts).window
+    uses: ./.github/workflows/window.yml
+
+  # protocol
+
+  # server
+
+  # web
+
+  # android
+
+  # design
+
+  # The one required check of the build. It always runs: GitHub takes a required check that is skipped
+  # for a green one.
   verify:
+    if: always()
+    needs:
+      - changes
+      - core
+      - player
+      - window
+      # protocol
+
+      # server
+
+      # web
+
+      # android
+
+      # design
+
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        timeout-minutes: 5
       - run: .github/parts/test.sh
-      # The one list of system libraries, shared with the release and beta builds.
-      - run: tools/install-build-libraries.sh
-      # The tests of tools/beta-version.sh run semantic-release, on temporary repositories.
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-      - run: npm ci --ignore-scripts
-      - run: rustup component add rustfmt clippy
-      - run: cargo fmt --check
-      - run: cargo clippy --all-targets --locked -- -D warnings
-      - run: cargo test --locked
-      # The window builds on upstream GPUI too, from the same source (docs/gui-toolkit.md).
-      - run: cargo check -p melodie-desktop --no-default-features --locked
+        timeout-minutes: 5
+      - name: Every part asked for is green
+        timeout-minutes: 5
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: .github/parts/verdict.sh

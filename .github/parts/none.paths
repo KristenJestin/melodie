@@ -1,0 +1,5 @@
+# No part: pages no build and no test reads.
+docs/
+AGENTS.md
+CLAUDE.md
+README.md

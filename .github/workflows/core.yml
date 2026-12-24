@@ -1,0 +1,20 @@
+# The checks of `core/`, called by ci.yml.
+name: core
+
+on:
+  workflow_call:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        timeout-minutes: 5
+      - run: rustup component add rustfmt clippy
+        timeout-minutes: 5
+      - run: cargo fmt -p melodie-core --check
+        timeout-minutes: 5
+      - run: cargo clippy -p melodie-core --all-targets --locked -- -D warnings
+        timeout-minutes: 15
+      - run: cargo test -p melodie-core --locked
+        timeout-minutes: 20
