@@ -4,6 +4,7 @@ mod common;
 
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::os::unix::fs::PermissionsExt;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -183,6 +184,23 @@ fn a_wrong_or_missing_variable_stops_the_start_and_is_named_without_its_value() 
     for name in ["MELODIE_DATABASE_URL", "MELODIE_LISTEN", "MELODIE_LOG"] {
         assert!(said.contains(name), "{said:?}");
     }
+}
+
+/// A password comes from the file named and from nowhere else.
+#[tokio::test]
+async fn a_password_kept_for_postgresql_programs_is_not_used() {
+    let database = Database::empty().await;
+    let home = tempfile::tempdir().unwrap();
+    let kept = home.path().join(".pgpass");
+    std::fs::write(&kept, format!("*:*:*:*:{PASSWORD}\n")).unwrap();
+    std::fs::set_permissions(&kept, std::fs::Permissions::from_mode(0o600)).unwrap();
+    let more = [
+        ("HOME", home.path().to_str().unwrap()),
+        ("MELODIE_DATABASE_PASSWORD_FILE", ""),
+    ];
+    let (status, said) = Program::start(&database, &more).end();
+    assert!(!status.success(), "it started:\n{said}");
+    assert!(said.contains("password"), "{said}");
 }
 
 /// The real program and the real signal. A lock makes `/readyz` wait for the database.

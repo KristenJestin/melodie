@@ -66,8 +66,10 @@ impl Config {
         match address {
             Some(address) if variables.wrong.is_empty() => Ok(Config {
                 listen: listen.unwrap_or(SocketAddr::from(([127, 0, 0, 1], 8080))),
-                // Without a file, an empty one: SQLx would look for it in `~/.pgpass`.
-                database: address.password(password.as_deref().unwrap_or_default()),
+                database: match password {
+                    Some(password) => address.password(&password),
+                    None => address,
+                },
                 telemetry: Telemetry {
                     level: level.unwrap_or(LevelFilter::INFO),
                     collector,
