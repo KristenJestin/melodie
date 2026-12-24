@@ -1,11 +1,11 @@
 # The beta of Mélodie: every push to `dev` builds it and publishes it as a GitHub pre-release,
-# tagged and titled by its version like every other release (`v0.2.4-beta.21`): the patch after
-# the last released version, numbered by the run of this workflow, so that it sorts after the
-# release it was built on (`tools/beta-version.sh`). The previous betas, their tags too, are
+# tagged and titled by its version like every other release (`v2.0.0-beta.21`): the version
+# semantic-release would release if `dev` were merged into `main` now, numbered by the run of this
+# workflow (`tools/beta-version.sh`). The previous betas, their tags too, are
 # deleted first: there is one beta at a time, and the released versions are never touched.
 #
-# semantic-release reads the `v*` tags but looks only for the last release of `main`, and a
-# pre-release is never one; a pre-release is never the latest release either. Nothing here
+# semantic-release reads the `v*` tags but looks only for the last release of `main` or of a stable
+# line, and a pre-release is never one; a pre-release is never the latest release either. Nothing here
 # writes a commit, and the only secret is the GITHUB_TOKEN of the run.
 
 name: beta
@@ -35,6 +35,11 @@ jobs:
       # The one list of system libraries, shared with the other builds.
       - name: Install the system libraries
         run: tools/install-build-libraries.sh
+      # semantic-release, as pinned for the releases: it computes the version of the beta.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci --ignore-scripts
       - name: Build, which takes its version from the run
         id: build
         run: |

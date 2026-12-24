@@ -1,5 +1,12 @@
 {
-  "branches": ["main"],
+  "branches": [
+    {
+      "name": "stable/+([0-9]).+([0-9])",
+      "range": "${name.replace('stable/', '')}.x",
+      "channel": false
+    },
+    "main"
+  ],
   "tagFormat": "v${version}",
   "plugins": [
     [

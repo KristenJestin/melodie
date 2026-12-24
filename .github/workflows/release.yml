@@ -1,19 +1,22 @@
 # The version of Mélodie, decided by what was merged.
 #
 # `Cargo.toml` stays at 0.0.0 and nobody edits a version by hand: the tag semantic-release puts on
-# `main` is the version, and the programs are built with it (`MELODIE_VERSION`). No plugin here
+# `main` or on a stable line is the version, and the programs are built with it (`MELODIE_VERSION`). No plugin here
 # writes a commit, so the history of a branch is what was merged into it and nothing the pipeline
 # added afterwards. The only secret is the GITHUB_TOKEN of the run.
 #
-# Only `main` publishes: merging `dev` into `main` (a merge commit, never a squash) publishes
-# `vX.Y.Z`, read from the subjects of the squashed pull requests it brings. `dev` publishes
-# betas instead (beta.yml). Mélodie left `0.x` with 1.0.0: a breaking change moves the major.
+# Merging `dev` into `main` (a merge commit, never a squash) publishes `vX.Y.Z`, read from the
+# subjects of the squashed pull requests it brings. `dev` publishes betas instead (beta.yml).
+# A breaking change moves the major.
+#
+# A stable line (`stable/1.0`) publishes the fixes of an old version (`v1.0.2`), never marked
+# latest. See "Releases" in AGENTS.md.
 
 name: release
 
 on:
   push:
-    branches: [main]
+    branches: [main, 'stable/*']
 
 # One release at a time, in the order of the pushes: two tags are never computed from the same
 # history.
@@ -43,6 +46,10 @@ jobs:
         with:
           node-version: 24
       - run: npm ci --ignore-scripts
+      # A stable line starts on the tag of a published release: that tag is not this run's, and
+      # building it again would replace the files of its release.
+      - name: The tags already on this commit
+        run: git tag --points-at HEAD > "$RUNNER_TEMP/tags-before"
       - name: Tag what was merged, and write the release notes
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -52,7 +59,7 @@ jobs:
       - name: The tag to build
         id: tag
         run: |
-          tag=$(git tag --points-at HEAD --list 'v*' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -n 1 || true)
+          tag=$(git tag --points-at HEAD --list 'v*' | grep -vxFf "$RUNNER_TEMP/tags-before" | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -n 1 || true)
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
 
   # The programs, built from the tag on Linux x86_64, on the Ubuntu 24.04 (glibc 2.39) that the
