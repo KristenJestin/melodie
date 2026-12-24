@@ -610,7 +610,7 @@ bitrate), never its title, and never the plays, likes or playlists of another ac
 
 | Variable | What | Without it |
 |---|---|---|
-| `MELODIE_DATABASE_URL` | the PostgreSQL database, `postgres://user@host/name`. Its parameters are `host`, `port`, `user`, `dbname` and `sslmode`, any other is refused, a password too | the server does not start |
+| `MELODIE_DATABASE_URL` | the PostgreSQL database, `postgres://user@host/name`. Its parameters are `host`, `port`, `user`, `dbname` and `sslmode`, any other is refused, a password too. The connection is never encrypted: the database is on the same machine or a network of its own | the server does not start |
 | `MELODIE_DATABASE_PASSWORD_FILE` | the file that holds the password of the database | no password is given |
 | `MELODIE_LISTEN` | the address and the port to listen on, in plain HTTP, behind the reverse proxy | `127.0.0.1:8080` |
 | `MELODIE_LOG` | `error`, `warn`, `info`, `debug` or `trace`, for the server's own lines; its libraries stay at `warn` | `info` |
