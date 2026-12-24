@@ -240,9 +240,16 @@ Nobody edits a version: `Cargo.toml` stays at `0.0.0` and the version comes from
 
 ## Security and privacy
 
-- **This repository is public.** Nothing private goes into it, an issue, a pull request or a
-  commit: no server address, user name, library content, listening history, private path or
-  host. Examples use invented data.
+- **This repository is public: no personal data, ever**, in a file, a commit, an issue, a pull request,
+  a comment, a branch name or a capture. That means no name, e-mail address, machine, network address,
+  local path, library content, listening history, habit or personal device.
+  - Write "a real phone", "a real car", "a real server", never "the maintainer's phone".
+  - Examples and captures show invented data only.
+  - The author and the committer of a commit use GitHub's noreply address, never a real one.
+  - Check all of it before each publication and before each merge; look at a capture before it is
+    published.
+- **Push only your own branch, by its name**: no `git push --tags`, `--all` or `--mirror`, and never a
+  branch, a commit or a tag that `origin` no longer has.
 - Secrets are never printed, logged or committed.
 - Nothing is published outside the pull request: no gist, no upload, no paste service.
 - **A permission denial is never worked around**: do what remains, say what was refused.
@@ -259,7 +266,7 @@ Nobody edits a version: `Cargo.toml` stays at `0.0.0` and the version comes from
   stress runs, no emulator, no container left running.
 - **Never open a window on the maintainer's screens.** A capture of the window is made in a nested
   headless compositor, a capture of a page in a headless browser, with invented data.
-- Never send requests to the maintainer's server from tests; a manual check against it is read
+- Never send requests to a real server from tests; a manual check against one is read
   only unless the issue says otherwise.
 - Worktrees, logs and every other scratch file live outside the clone. After the merge, an agent
   deletes its branch and its temporary files.
