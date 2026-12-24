@@ -47,3 +47,4 @@ look in [design-system.md](design-system.md).
 - French and English in every new screen, from the language of the system.
 - Motion is part of a screen, not a finish: see [design-system.md](design-system.md).
 - Everything personal can be exported in a documented format.
+<!-- trial -->
