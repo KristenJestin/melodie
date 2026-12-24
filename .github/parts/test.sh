@@ -107,5 +107,7 @@ covers 'a crate is in the list of a part whose job does not test it' red server/
 echo 'server/' > "$tree/.github/parts/server.paths"
 echo '      - run: cargo test -p trial --locked' > "$tree/.github/workflows/server.yml"
 covers 'a crate is added with its part' green ''
+printf '      - name: Test\n        run: cargo test -p trial --locked\n' > "$tree/.github/workflows/server.yml"
+covers 'the step that tests a crate has a name' green ''
 
 exit "$failed"
