@@ -106,11 +106,11 @@ impl Program {
             if let Some(status) = self.child.try_wait().unwrap() {
                 break status;
             }
-            assert!(
-                started.elapsed() < PATIENCE,
-                "the server does not end:\n{}",
+            if started.elapsed() > PATIENCE {
                 self.said
-            );
+                    .extend(self.lines.try_iter().map(|line| line + "\n"));
+                panic!("the server does not end:\n{}", self.said);
+            }
             std::thread::sleep(Duration::from_millis(20));
         };
         for reader in self.readers.drain(..) {

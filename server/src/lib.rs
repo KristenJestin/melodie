@@ -10,6 +10,7 @@ pub mod telemetry;
 
 use std::net::SocketAddr;
 use std::sync::Arc;
+use std::time::Duration;
 
 use axum::Router;
 use sqlx::PgPool;
@@ -18,6 +19,8 @@ use tokio::net::TcpListener;
 use crate::access::SignIn;
 use crate::config::Config;
 use crate::parts::{App, Part};
+
+const LAST_QUERIES: Duration = Duration::from_secs(1);
 
 /// A server that listens, its database up to date.
 pub struct Server {
@@ -89,7 +92,7 @@ impl Server {
             _ = axum::serve(self.listener, self.router).into_future() => {}
             () = stop => tracing::info!("stopping"),
         }
-        self.database.close().await;
+        let _ = tokio::time::timeout(LAST_QUERIES, self.database.close()).await;
         tracing::info!("stopped");
     }
 }

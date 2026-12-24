@@ -197,6 +197,8 @@ async fn a_stop_during_a_request_lets_it_finish() {
         TcpStream::connect(address).is_err()
     });
     assert!(refused, "a new request still gets in");
+    // Longer than the server gives its last queries: it is the request it waits for, not the database.
+    tokio::time::sleep(Duration::from_secs(2)).await;
     lock.rollback().await.unwrap();
 
     let answer = answer(request);
@@ -224,6 +226,43 @@ async fn wait_for_a_blocked_query(database: &Database) {
         );
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
+}
+
+#[utoipa::path(get, path = "/v1/slow", security(()), responses((status = 200)))]
+async fn slow() -> &'static str {
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    "finished"
+}
+
+/// The same without the database: the server ends after its answer, not before.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stop_waits_for_a_request_that_asks_nothing_of_the_database() {
+    let database = Database::empty().await;
+    let part = Part {
+        routes: OpenApiRouter::new().routes(routes!(slow)),
+        ..Part::default()
+    };
+    let server = start(&database, part).await.unwrap();
+    let address = server.address();
+    let (stop, stopped) = oneshot::channel::<()>();
+    let serving = tokio::spawn(server.serve(async {
+        let _ = stopped.await;
+    }));
+    let mut request = send(address, "GET /v1/slow", "");
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    stop.send(()).unwrap();
+    serving.await.unwrap();
+
+    // The answer is already there.
+    request
+        .set_read_timeout(Some(Duration::from_millis(100)))
+        .unwrap();
+    let mut answer = String::new();
+    let _ = request.read_to_string(&mut answer);
+    assert!(
+        answer.ends_with("finished"),
+        "the request was cut: {answer:?}"
+    );
 }
 
 #[utoipa::path(get, path = "/v1/endless", security(()), responses((status = 200)))]
