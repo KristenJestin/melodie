@@ -3,11 +3,18 @@
 
 use std::path::{Path, PathBuf};
 
-/// A `melodie` in `dir`: the shell script `text`, ready to run.
+/// A `melodie` in `dir`: the shell script `text`, ready to run. Another process writes it: were it
+/// open for writing here, a process that another test starts meanwhile would hold a copy of the
+/// open file until it runs its own program, and Linux would refuse to run the script until then
+/// ("Text file busy").
 pub fn melodie(dir: &Path, text: &str) -> PathBuf {
-    use std::os::unix::fs::PermissionsExt as _;
     let program = dir.join("melodie");
-    std::fs::write(&program, text).unwrap();
-    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let written = std::process::Command::new("sh")
+        .args(["-c", r#"printf %s "$2" > "$1" && chmod 755 "$1""#, "sh"])
+        .arg(&program)
+        .arg(text)
+        .status()
+        .unwrap();
+    assert!(written.success(), "{written}");
     program
 }
