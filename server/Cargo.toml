@@ -1,0 +1,31 @@
+[package]
+name = "melodie-server"
+description = "The server of Mélodie: reads the music, serves it, and brings the devices of an account together"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+axum = { version = "0.8", default-features = false, features = ["http1", "json", "matched-path", "query", "tokio"] }
+http-body-util = "0.1"
+opentelemetry = { version = "0.33", default-features = false, features = ["trace"] }
+opentelemetry-otlp = { version = "0.33", default-features = false, features = ["http-proto", "internal-logs", "reqwest-blocking-client", "trace"] }
+opentelemetry_sdk = { version = "0.33", default-features = false, features = ["trace"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# Without `macros`: the migrations are listed by each part, and no query needs a database to compile.
+sqlx = { version = "0.9", default-features = false, features = ["migrate", "postgres", "runtime-tokio", "uuid"] }
+tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
+tracing = "0.1"
+tracing-opentelemetry = { version = "0.34", default-features = false }
+tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "registry", "std"] }
+url = "2"
+utoipa = { version = "6", features = ["uuid"] }
+utoipa-axum = "0.3"
+uuid = { version = "1", features = ["serde", "v7"] }
+
+[dev-dependencies]
+libc = "0.2"
+tempfile = "3"
+tower = { version = "0.5", features = ["util"] }

@@ -1,0 +1,133 @@
+//! What the environment asks of the server, read once at start. Everything wrong is said at once, by the
+//! name of its variable. A value never gets into a message: a reason is written here, in the program.
+
+use std::ffi::OsString;
+use std::io::ErrorKind;
+use std::net::SocketAddr;
+
+use sqlx::ConnectOptions;
+use sqlx::postgres::PgConnectOptions;
+use tracing_subscriber::filter::LevelFilter;
+use url::Url;
+
+/// No `Debug`: the address of the database holds its password.
+pub struct Config {
+    pub listen: SocketAddr,
+    pub database: PgConnectOptions,
+    pub telemetry: Telemetry,
+}
+
+pub struct Telemetry {
+    pub level: LevelFilter,
+    /// Where the traces go, if anywhere.
+    pub collector: Option<Url>,
+}
+
+impl Config {
+    /// The configuration, or everything that is wrong with it, a sentence each.
+    pub fn read(environment: impl Fn(&str) -> Option<OsString>) -> Result<Config, Vec<String>> {
+        let mut variables = Variables {
+            environment: &environment,
+            wrong: Vec::new(),
+        };
+        let listen = variables.optional("MELODIE_LISTEN", |value| {
+            value
+                .parse::<SocketAddr>()
+                .map_err(|_| "is not an address and a port, like 127.0.0.1:8080")
+        });
+        let address = variables.required("MELODIE_DATABASE_URL", database);
+        let password = variables.optional("MELODIE_DATABASE_PASSWORD_FILE", secret);
+        let level = variables.optional("MELODIE_LOG", level);
+        // The name every OpenTelemetry program knows.
+        let collector = variables.optional("OTEL_EXPORTER_OTLP_ENDPOINT", collector);
+
+        match address {
+            Some(address) if variables.wrong.is_empty() => Ok(Config {
+                listen: listen.unwrap_or(SocketAddr::from(([127, 0, 0, 1], 8080))),
+                database: match password {
+                    Some(password) => address.password(&password),
+                    None => address,
+                },
+                telemetry: Telemetry {
+                    level: level.unwrap_or(LevelFilter::INFO),
+                    collector,
+                },
+            }),
+            _ => Err(variables.wrong),
+        }
+    }
+}
+
+struct Variables<'a> {
+    environment: &'a dyn Fn(&str) -> Option<OsString>,
+    wrong: Vec<String>,
+}
+
+impl Variables<'_> {
+    fn required<T>(&mut self, name: &str, parse: Parse<T>) -> Option<T> {
+        self.optional(name, parse)
+    }
+
+    /// An empty variable is one that is not set.
+    fn optional<T>(&mut self, name: &str, parse: Parse<T>) -> Option<T> {
+        let value = (self.environment)(name).filter(|value| !value.is_empty())?;
+        let parsed = match value.to_str() {
+            Some(value) => parse(value),
+            None => Err("is not text"),
+        };
+        parsed
+            .map_err(|reason| self.wrong.push(format!("{name} {reason}: {value:?}")))
+            .ok()
+    }
+}
+
+/// The reason is `'static`: it cannot hold the value.
+type Parse<T> = fn(&str) -> Result<T, &'static str>;
+
+fn database(value: &str) -> Result<PgConnectOptions, &'static str> {
+    const WRONG: &str =
+        "is not the address of a PostgreSQL database, like postgres://user@host/name";
+    let url = Url::parse(value).map_err(|_| WRONG)?;
+    if !matches!(url.scheme(), "postgres" | "postgresql") {
+        return Err(WRONG);
+    }
+    if url.password().is_some() || url.query_pairs().any(|(key, _)| key == "password") {
+        return Err("holds a password: it goes in a file, named by MELODIE_DATABASE_PASSWORD_FILE");
+    }
+    PgConnectOptions::from_url(&url).map_err(|_| WRONG)
+}
+
+/// What the file named holds, without the line break editors add at the end.
+fn secret(path: &str) -> Result<String, &'static str> {
+    let content = std::fs::read_to_string(path).map_err(|error| match error.kind() {
+        ErrorKind::NotFound => "names a file that does not exist",
+        ErrorKind::PermissionDenied => "names a file the server may not read",
+        _ => "names a file that cannot be read",
+    })?;
+    match content.trim_end_matches(['\r', '\n']) {
+        "" => Err("names an empty file"),
+        secret => Ok(secret.to_owned()),
+    }
+}
+
+fn level(value: &str) -> Result<LevelFilter, &'static str> {
+    match value {
+        "error" => Ok(LevelFilter::ERROR),
+        "warn" => Ok(LevelFilter::WARN),
+        "info" => Ok(LevelFilter::INFO),
+        "debug" => Ok(LevelFilter::DEBUG),
+        "trace" => Ok(LevelFilter::TRACE),
+        _ => Err("is not one of error, warn, info, debug, trace"),
+    }
+}
+
+fn collector(value: &str) -> Result<Url, &'static str> {
+    const WRONG: &str = "is not the http:// address of a collector, like http://collector:4318";
+    let url = Url::parse(value).map_err(|_| WRONG)?;
+    let plain = url.username().is_empty() && url.password().is_none() && url.query().is_none();
+    if url.scheme() == "http" && plain {
+        Ok(url)
+    } else {
+        Err(WRONG)
+    }
+}

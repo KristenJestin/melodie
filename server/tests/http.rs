@@ -1,0 +1,299 @@
+//! What the server answers, asked without a network: who gets in, the errors, the limits, the description
+//! of the routes.
+
+mod common;
+
+use std::collections::HashSet;
+use std::sync::Arc;
+
+use axum::Json;
+use axum::body::{Body, Bytes};
+use axum::http::{Request, StatusCode};
+use axum::routing::get;
+use common::{DOOR, Invented, ask, from, server};
+use melodie_server::access::{Account, Role};
+use melodie_server::http::LARGEST_REQUEST;
+use melodie_server::parts::{self, Part, sign_in};
+use serde_json::Value;
+use utoipa_axum::router::OpenApiRouter;
+use utoipa_axum::routes;
+
+const EVERYBODY: [Option<&str>; 3] = [None, Some("listener"), Some("admin")];
+
+#[utoipa::path(get, path = "/v1/forgotten", responses((status = 200)))]
+async fn forgotten() -> &'static str {
+    "somebody got in"
+}
+
+#[utoipa::path(get, path = "/v1/misspelt", security(("account" = ["administrator"])), responses((status = 200)))]
+async fn misspelt() -> &'static str {
+    "somebody got in"
+}
+
+#[utoipa::path(get, path = "/v1/admin/forgotten", responses((status = 200)))]
+async fn forgotten_admin() -> &'static str {
+    "somebody got in"
+}
+
+#[utoipa::path(get, path = "/v1/mine/{id}", security(("account" = [])), responses((status = 200)))]
+async fn mine(account: Account) -> String {
+    match account.role {
+        Role::Admin => "an admin".to_owned(),
+        Role::Listener => "a listener".to_owned(),
+    }
+}
+
+#[utoipa::path(get, path = "/v1/reserved", security(("account" = ["admin"])), responses((status = 200)))]
+async fn reserved() {}
+
+#[utoipa::path(get, path = "/v1/admin/engine", security(("account" = ["admin"])), responses((status = 200)))]
+async fn engine() {}
+
+/// Says less than its address asks for.
+#[utoipa::path(get, path = "/v1/admin/any-account", security(("account" = [])), responses((status = 200)))]
+async fn any_account() {}
+
+#[utoipa::path(get, path = "/v1/admin/anyone", security(()), responses((status = 200)))]
+async fn anyone() {}
+
+#[utoipa::path(post, path = "/v1/size", security(()), responses((status = 200)))]
+async fn size(body: Bytes) -> String {
+    body.len().to_string()
+}
+
+#[utoipa::path(post, path = "/v1/json", security(()), responses((status = 200)))]
+async fn json(Json(_): Json<Vec<u8>>) {}
+
+fn part() -> Part {
+    Part {
+        routes: OpenApiRouter::new()
+            .routes(routes!(forgotten))
+            .routes(routes!(misspelt))
+            .routes(routes!(forgotten_admin))
+            .route("/v1/undescribed", get(forgotten))
+            .routes(routes!(mine))
+            .routes(routes!(reserved))
+            .routes(routes!(engine))
+            .routes(routes!(any_account))
+            .routes(routes!(anyone))
+            .routes(routes!(size))
+            .routes(routes!(json)),
+        migrations: vec![],
+    }
+}
+
+#[tokio::test]
+async fn a_route_that_does_not_say_who_may_call_it_is_refused_to_everybody() {
+    let server = server(part(), Arc::new(Invented));
+    for route in [
+        "/v1/forgotten",
+        "/v1/misspelt",
+        "/v1/admin/forgotten",
+        "/v1/undescribed",
+    ] {
+        for account in EVERYBODY {
+            for method in ["GET", "HEAD"] {
+                let answer = ask(&server, from(account, method, route)).await;
+                assert_eq!(
+                    answer.status,
+                    StatusCode::UNAUTHORIZED,
+                    "{method} {route} by {account:?}"
+                );
+            }
+            ask(&server, from(account, "GET", route))
+                .await
+                .is_problem(401, "unauthorized");
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_listener_is_refused_under_admin() {
+    let server = server(part(), Arc::new(Invented));
+    for route in [
+        "/v1/admin/engine",
+        "/v1/admin/any-account",
+        "/v1/admin/anyone",
+        "/v1/reserved",
+    ] {
+        ask(&server, from(Some("listener"), "GET", route))
+            .await
+            .is_problem(403, "not_allowed");
+        ask(&server, from(None, "GET", route))
+            .await
+            .is_problem(401, "unauthorized");
+        let admin = ask(&server, from(Some("admin"), "GET", route)).await;
+        assert_eq!(admin.status, StatusCode::OK, "{route}");
+    }
+}
+
+#[tokio::test]
+async fn a_handler_receives_the_account_and_its_role() {
+    let server = server(part(), Arc::new(Invented));
+    let address = "/v1/mine/7?token=ignored";
+    assert_eq!(
+        ask(&server, from(Some("listener"), "GET", address))
+            .await
+            .body,
+        "a listener"
+    );
+    assert_eq!(
+        ask(&server, from(Some("admin"), "GET", address)).await.body,
+        "an admin"
+    );
+    let nobody = ask(&server, from(None, "GET", address)).await;
+    nobody.is_problem(401, "unauthorized");
+    assert_eq!(nobody.headers["www-authenticate"], "Bearer");
+}
+
+/// With the sign-in `main.rs` gives, in place of the one of the tests.
+#[tokio::test]
+async fn nobody_gets_into_the_built_server() {
+    let server = server(part(), Arc::new(sign_in::Nobody));
+    for route in ["/v1/mine/7", "/v1/admin/engine"] {
+        let request = Request::get(route)
+            .header(DOOR, "admin")
+            .header("authorization", "Bearer invented")
+            .header("cookie", "session=invented")
+            .body(Body::empty())
+            .unwrap();
+        ask(&server, request).await.is_problem(401, "unauthorized");
+    }
+}
+
+/// The door of the tests is in this program and not in the built one.
+#[test]
+fn the_door_of_the_tests_is_not_in_the_built_server() {
+    let holds = |program: &std::path::Path| {
+        let program = std::fs::read(program).unwrap();
+        program
+            .windows(DOOR.len())
+            .any(|bytes| bytes == DOOR.as_bytes())
+    };
+    assert!(
+        holds(&std::env::current_exe().unwrap()),
+        "the search finds nothing"
+    );
+    assert!(!holds(common::program::PROGRAM.as_ref()));
+}
+
+#[tokio::test]
+async fn a_request_over_1_mb_is_too_large() {
+    let server = server(part(), Arc::new(Invented));
+    let send = |size: usize| {
+        Request::post("/v1/size")
+            .body(Body::from(vec![b'a'; size]))
+            .unwrap()
+    };
+    assert_eq!(ask(&server, send(LARGEST_REQUEST)).await.body, "1000000");
+    // Its size said by nobody: it is counted while it is read.
+    ask(&server, send(LARGEST_REQUEST + 1))
+        .await
+        .is_problem(413, "too_large");
+
+    // Its size said before it is sent, on a route that reads nothing.
+    let mut announced = from(None, "GET", "/v1/info");
+    announced
+        .headers_mut()
+        .insert("content-length", (LARGEST_REQUEST + 1).into());
+    ask(&server, announced).await.is_problem(413, "too_large");
+}
+
+#[tokio::test]
+async fn an_unknown_address_is_not_found() {
+    let server = server(part(), Arc::new(Invented));
+    for account in EVERYBODY {
+        ask(&server, from(account, "GET", "/v1/nothing"))
+            .await
+            .is_problem(404, "not_found");
+        ask(&server, from(account, "GET", "/"))
+            .await
+            .is_problem(404, "not_found");
+    }
+    let method = ask(&server, from(None, "DELETE", "/v1/info")).await;
+    method.is_problem(405, "not_found");
+    assert_eq!(method.headers["allow"], "GET,HEAD");
+}
+
+#[tokio::test]
+async fn a_body_that_cannot_be_read_is_a_problem_too() {
+    let server = server(part(), Arc::new(Invented));
+    let request = Request::post("/v1/json")
+        .header("content-type", "application/json")
+        .body(Body::from("{not json"))
+        .unwrap();
+    ask(&server, request).await.is_problem(400, "invalid");
+}
+
+#[tokio::test]
+async fn info_needs_no_sign_in() {
+    let server = server(Part::default(), Arc::new(sign_in::Nobody));
+    let info = ask(&server, from(None, "GET", "/v1/info")).await;
+    assert_eq!(info.status, StatusCode::OK);
+    let said = info.json();
+    let mut names: Vec<&String> = said.as_object().unwrap().keys().collect();
+    names.sort();
+    assert_eq!(names, ["api", "history", "login", "min_client", "version"]);
+    assert_eq!(
+        ask(&server, from(None, "GET", "/healthz")).await.status,
+        StatusCode::OK
+    );
+}
+
+/// No database here: the server is alive and not able to answer.
+#[tokio::test]
+async fn without_its_database_the_server_is_not_ready() {
+    let server = server(Part::default(), Arc::new(sign_in::Nobody));
+    ask(&server, from(None, "GET", "/readyz"))
+        .await
+        .is_problem(503, "unavailable");
+    assert_eq!(
+        ask(&server, from(None, "GET", "/healthz")).await.status,
+        StatusCode::OK
+    );
+}
+
+fn document() -> Value {
+    serde_json::to_value(melodie_server::http::openapi(parts::all())).unwrap()
+}
+
+/// `server/openapi.json` is what the code says. To write it again:
+/// `UPDATE_OPENAPI=1 cargo test -p melodie-server --test http openapi`.
+#[test]
+fn openapi_json_is_up_to_date() {
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/openapi.json");
+    let generated = serde_json::to_string_pretty(&document()).unwrap() + "\n";
+    if std::env::var_os("UPDATE_OPENAPI").is_some() {
+        std::fs::write(path, &generated).unwrap();
+    }
+    let kept = std::fs::read_to_string(path).unwrap_or_default();
+    assert!(
+        kept == generated,
+        "server/openapi.json is out of date, the code gives:\n{generated}"
+    );
+}
+
+/// Refused to everybody, a route that does not say is also a mistake.
+#[test]
+fn every_route_says_who_may_call_it() {
+    for (path, operations) in document()["paths"].as_object().unwrap() {
+        for (method, operation) in operations.as_object().unwrap() {
+            assert!(
+                operation["security"].is_array(),
+                "{method} {path}: no `security(…)`"
+            );
+        }
+    }
+}
+
+#[test]
+fn every_migration_has_its_own_number() {
+    let mut numbers = HashSet::new();
+    for migration in parts::all().iter().flat_map(|part| &part.migrations) {
+        assert!(
+            numbers.insert(migration.version),
+            "{} is used twice",
+            migration.version
+        );
+    }
+}
