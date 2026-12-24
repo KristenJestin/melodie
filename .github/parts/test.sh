@@ -65,6 +65,8 @@ touches 'docs/ beside a part tests the part' window docs/product.md desktop/wind
 touches 'two parts are both tested' 'player window' desktop/window/src/main.rs desktop/player/src/main.rs
 touches 'tools/ and dist/ test the player' player tools/package.sh dist/install.sh
 touches 'what semantic-release reads tests the player' player package.json package-lock.json .releaserc.json
+touches 'design/ alone tests the tokens' design design/tokens.json
+touches 'the CSS written from the tokens tests them' design web/src/tokens.css
 touches 'the list of system libraries tests everything' everything tools/install-build-libraries.sh
 touches 'Cargo.lock tests everything' everything Cargo.lock
 touches 'the root Cargo.toml tests everything' everything Cargo.toml
