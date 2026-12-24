@@ -1,6 +1,8 @@
 [workspace]
 resolver = "3"
-members = ["core", "desktop/player", "desktop/window"]
+members = ["android/bindings", "core", "desktop/player", "desktop/window"]
+# What a release builds: without the crate of the phone, whose dependencies would be built with it.
+default-members = ["core", "desktop/player", "desktop/window"]
 
 [workspace.package]
 version = "0.0.0"
