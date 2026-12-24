@@ -37,20 +37,25 @@ jobs:
       tag: ${{ steps.tag.outputs.tag }}
     steps:
       - uses: actions/checkout@v4
+        timeout-minutes: 5
         with:
           fetch-depth: 0
           persist-credentials: false
       # semantic-release is a Node tool and Mélodie is not a Node project: package.json and its
       # lockfile exist only to pin it and its plugins (`npm ci` installs exactly those).
       - uses: actions/setup-node@v4
+        timeout-minutes: 5
         with:
           node-version: 24
       - run: npm ci --ignore-scripts
+        timeout-minutes: 5
       # A stable line starts on the tag of a published release: that tag is not this run's, and
       # building it again would replace the files of its release.
       - name: The tags already on this commit
+        timeout-minutes: 5
         run: git tag --points-at HEAD > "$RUNNER_TEMP/tags-before"
       - name: Tag what was merged, and write the release notes
+        timeout-minutes: 15
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: npx semantic-release
@@ -58,6 +63,7 @@ jobs:
       # came along with a fast-forward of `dev` is not a release: only X.Y.Z counts.
       - name: The tag to build
         id: tag
+        timeout-minutes: 5
         run: |
           tag=$(git tag --points-at HEAD --list 'v*' | grep -vxFf "$RUNNER_TEMP/tags-before" | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -n 1 || true)
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
@@ -75,19 +81,24 @@ jobs:
       TAG: ${{ needs.tag.outputs.tag }}
     steps:
       - uses: actions/checkout@v4
+        timeout-minutes: 5
         with:
           ref: ${{ needs.tag.outputs.tag }}
           persist-credentials: false
       # The one list of system libraries, shared with the other builds.
       - name: Install the system libraries
+        timeout-minutes: 15
         run: tools/install-build-libraries.sh
       - name: Build, which takes its version from the tag
+        timeout-minutes: 60
         run: MELODIE_VERSION="${TAG#v}" cargo build --locked --release
       - name: Pack them with their checksum
+        timeout-minutes: 5
         run: tools/package.sh "${TAG#v}" target/release "$RUNNER_TEMP/dist"
       # Handed to the next job through the Actions cache, not an artifact: artifacts count in the
       # account's small Actions storage, the cache does not. The next job deletes it.
       - uses: actions/cache/save@v4
+        timeout-minutes: 10
         with:
           key: release-archive-${{ github.run_id }}
           path: ${{ runner.temp }}/dist
@@ -102,11 +113,13 @@ jobs:
       actions: write
     steps:
       - uses: actions/cache/restore@v4
+        timeout-minutes: 10
         with:
           key: release-archive-${{ github.run_id }}
           path: ${{ runner.temp }}/dist
           fail-on-cache-miss: true
       - name: Attach both to the release
+        timeout-minutes: 15
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
