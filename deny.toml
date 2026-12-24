@@ -9,7 +9,10 @@ unsound = "all"
 # A flaw accepted for a time: its id, why, and the date after which it is refused again. The three are
 # required, .github/dependencies/accepted.py checks it.
 #   { id = "RUSTSEC-2026-0001", reason = "why it does not reach us", expiry = "2027-01-31" }
-ignore = []
+ignore = [
+    # The fix is rusqlite 0.41, an update of its own.
+    { id = "RUSTSEC-2026-0459", reason = "needs a crafted database file and its -wal: the programs open only the local copy, a file they write themselves, never one received", expiry = "2027-01-31" },
+]
 
 [licenses]
 include-dev = true

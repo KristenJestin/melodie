@@ -5,6 +5,7 @@ package-lock.json
 web/package-lock.json
 deny.toml
 osv-scanner.toml
+web/osv-scanner.toml
 .github/dependencies/
 .github/workflows/dependencies.yml
 .github/workflows/dependencies-weekly.yml

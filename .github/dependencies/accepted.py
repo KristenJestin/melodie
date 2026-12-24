@@ -2,10 +2,13 @@
 """Red when a flaw is accepted without a reason or without an end date. The tools refuse it again once
 the date has passed, but both take an entry that has none.
 
-    accepted.py <deny.toml> <osv-scanner.toml>
+    accepted.py <deny.toml> <osv-scanner.toml>...
+
+An osv-scanner.toml that does not exist accepts nothing.
 """
 
 import datetime
+import os
 import sys
 import tomllib
 
@@ -24,10 +27,11 @@ def is_date(value):
         return False
 
 
-deny, osv = sys.argv[1:]
+deny, *beside = sys.argv[1:]
 entries = [(deny, entry, "expiry") for entry in read(deny).get("advisories", {}).get("ignore", [])]
-for key in ("IgnoredVulns", "PackageOverrides"):
-    entries += [(osv, entry, "effectiveUntil") for entry in read(osv).get(key, [])]
+for osv in filter(os.path.exists, beside):
+    for key in ("IgnoredVulns", "PackageOverrides"):
+        entries += [(osv, entry, "effectiveUntil") for entry in read(osv).get(key, [])]
 
 failed = False
 for path, entry, date in entries:

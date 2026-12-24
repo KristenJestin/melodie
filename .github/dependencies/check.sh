@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Looks for known flaws in what the lockfiles name, and in Cargo.lock for licences AGPL-3.0-only cannot
-# take. Prints a line of Markdown for each. What is accepted for a time is in deny.toml and osv-scanner.toml.
+# take. Prints a line of Markdown for each. What is accepted for a time is in deny.toml and in
+# the osv-scanner.toml beside a JavaScript lockfile.
 #
 #   .github/dependencies/check.sh [<root of the repository>]
 #
@@ -21,7 +22,7 @@ unable() {
   exit 2
 }
 
-python3 "$here/accepted.py" deny.toml osv-scanner.toml || unable 'an accepted flaw is not complete'
+python3 "$here/accepted.py" deny.toml osv-scanner.toml web/osv-scanner.toml || unable 'an accepted flaw is not complete'
 
 # The summary is the last thing cargo-deny writes: without it, it stopped before the end.
 cargo-deny --locked --format json check advisories licenses 2> "$work/rust" || true
@@ -39,8 +40,9 @@ jq -r '
       "\(.code), \(.message)."
     end' "$work/rust" > "$work/found"
 
+# It reads the osv-scanner.toml beside each lockfile, and that one alone.
 code=0
-osv-scanner scan source --config osv-scanner.toml --format json \
+osv-scanner scan source --format json \
   --lockfile package-lock.json --lockfile web/package-lock.json > "$work/js" 2> "$work/js.log" || code=$?
 if [ "$code" -gt 1 ]; then unable osv-scanner "$work/js.log"; fi
 jq -r --arg root "$PWD/" '

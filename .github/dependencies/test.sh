@@ -63,7 +63,7 @@ accept_crate() {
 
 # accept_package <the lines after the id>
 accept_package() {
-  printf '[[IgnoredVulns]]\nid = "GHSA-xvch-5gv4-984h"\n%b\n' "$1" > "$tree/repo/osv-scanner.toml"
+  printf '[[IgnoredVulns]]\nid = "GHSA-xvch-5gv4-984h"\n%b\n' "$1" > "$tree/repo/web/osv-scanner.toml"
 }
 
 sound
@@ -93,6 +93,8 @@ checks 'a JavaScript package accepted without a date is refused' 2 GHSA-xvch-5gv
 sound
 package minimist 1.2.5 "$tree/repo/package-lock.json"
 checks 'the lockfile of the root is read too' 1 '**minimist 1.2.5** (package-lock.json)'
+accept_package 'reason = "a test"\neffectiveUntil = 2999-01-01'
+checks 'a package accepted in the web is not accepted in the root' 1 '**minimist 1.2.5** (package-lock.json)'
 
 sound
 mkdir -p "$tree/repo/other/src"
