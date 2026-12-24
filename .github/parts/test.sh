@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The tests of touched.sh, verdict.sh and crates.sh, one per scenario. `verify` runs them before it judges.
+# The tests of touched.sh, verdict.sh, crates.sh and tokio.sh, one per scenario. `verify` runs them before it judges.
 #
 #   .github/parts/test.sh
 set -euo pipefail
@@ -39,6 +39,15 @@ covers() {
   report "$1" "$2" "$got"
 }
 
+# keeps_tokio <scenario> <green|red> <what the message names, if red> : judges the workspace in $tree
+keeps_tokio() {
+  local said got=green
+  cargo generate-lockfile --offline --quiet --manifest-path "$tree/Cargo.toml"
+  said=$("$here/tokio.sh" "$tree" 2>&1) || got=red
+  if [ "$got" = red ] && [[ $said != *"$3: has tokio"* ]]; then got="red without naming $3: $said"; fi
+  report "$1" "$2" "$got"
+}
+
 # crate <folder> <name>: an empty crate in $tree
 crate() {
   mkdir -p "$tree/$1/src"
@@ -60,6 +69,7 @@ touches 'the pages of the root compile nothing' nothing README.md AGENTS.md CLAU
 touches 'core/ tests core, player and window' 'core player window' core/src/db.rs
 touches 'desktop/window/ alone does not test the player' window desktop/window/src/main.rs
 touches 'desktop/player/ alone does not test the window' player desktop/player/src/main.rs
+touches 'server/ alone tests the server' server server/src/main.rs server/openapi.json
 touches 'docs/ beside a part tests the part' window docs/product.md desktop/window/src/main.rs
 touches 'two parts are both tested' 'player window' desktop/window/src/main.rs desktop/player/src/main.rs
 touches 'tools/ and dist/ test the player' player tools/package.sh dist/install.sh
@@ -115,5 +125,19 @@ printf '      # - run: cargo test -p trial --locked\n        # run: cargo test -
 covers 'the command that tests a crate is commented out' red server/
 echo '      - run: cargo test -p other # not -p trial' > "$tree/.github/workflows/server.yml"
 covers 'a crate is named in a comment after the command' red server/
+
+crate outside/tokio tokio
+crate outside/helper helper
+crate server melodie-server
+printf '[workspace]\nresolver = "3"\nmembers = ["core", "server"]\nexclude = ["outside"]\n' > "$tree/Cargo.toml"
+printf '[dependencies]\ntokio.path = "../outside/tokio"\n' >> "$tree/server/Cargo.toml"
+printf '[dependencies]\nhelper.path = "../outside/helper"\n' >> "$tree/core/Cargo.toml"
+keeps_tokio 'only the server has tokio' green ''
+printf '[dependencies]\ntokio.path = "../tokio"\n' >> "$tree/outside/helper/Cargo.toml"
+keeps_tokio 'a crate has tokio through another' red trial-core
+crate core melodie-desktop
+keeps_tokio 'the window does not name tokio' green ''
+printf '[dependencies]\ntokio.path = "../outside/tokio"\n' >> "$tree/core/Cargo.toml"
+keeps_tokio 'the window names tokio' red melodie-desktop
 
 exit "$failed"
