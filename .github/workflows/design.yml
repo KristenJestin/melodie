@@ -1,0 +1,19 @@
+# The checks of `design/`, called by ci.yml.
+name: design
+
+on:
+  workflow_call:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        timeout-minutes: 5
+      - run: node --test design/tokens.test.mjs
+        timeout-minutes: 5
+      # Even when a test fails: the two say different things.
+      - name: The tokens are sound and the files written from them up to date
+        if: always()
+        run: node design/tokens.mjs --check
+        timeout-minutes: 5
