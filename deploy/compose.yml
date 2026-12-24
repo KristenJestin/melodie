@@ -21,6 +21,7 @@ services:
       - type: bind
         source: ${MUSIC:?set it in .env}
         target: /music
+        read_only: true
         # A folder that does not exist is an error, not an empty library.
         bind:
           create_host_path: false

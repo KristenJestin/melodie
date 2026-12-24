@@ -47,6 +47,15 @@ openssl rand -hex 32 > "$work/password"
 chmod 755 "$work"
 chmod 644 "$work/password"
 docker network create "$run" > /dev/null
+# The PostgreSQL of compose.yml.
+docker run --detach --name "$run-database" --network "$run" --network-alias database \
+  --volume "$work/password:/run/secrets/database-password:ro" \
+  --env POSTGRES_USER=melodie --env POSTGRES_PASSWORD_FILE=/run/secrets/database-password \
+  "$(awk '$1 == "image:" && $2 ~ /^postgres:/ { print $2 }' "$(dirname "$0")/../compose.yml")" > /dev/null
+until docker exec "$run-database" pg_isready -q -h 127.0.0.1 -U melodie; do
+  if [ "$SECONDS" -gt 120 ]; then echo 'PostgreSQL does not start' >&2; exit 1; fi
+  sleep 1
+done
 docker run --detach --name "$run-server" --network "$run" --publish 127.0.0.1::8080 \
   --volume "$work/password:/run/secrets/database-password:ro" \
   --env MELODIE_DATABASE_URL=postgres://melodie@database/melodie \
@@ -54,6 +63,8 @@ docker run --detach --name "$run-server" --network "$run" --publish 127.0.0.1::8
   "$image" > /dev/null
 
 report '/readyz answers with an empty PostgreSQL' 200 "$(readyz 200)"
+docker stop "$run-database" > /dev/null
+report '/readyz says when PostgreSQL is gone' 503 "$(readyz 503)"
 docker logs "$run-server"
 
 report 'the server runs as an ordinary user' ordinary "$([ "$(inside id -u)" -ge 1000 ] && echo ordinary || echo "$(inside id)")"

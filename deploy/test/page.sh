@@ -47,6 +47,7 @@ sudo mkdir -p /srv/music
 sudo chmod 777 /srv/music
 echo invented > /srv/music/track.flac
 
+export COMPOSE_PROGRESS=quiet
 # `-v` and not `-x`: the lines as they are written, without what they generate.
 cd "$work"
 if ! bash -euvo pipefail steps.sh; then
