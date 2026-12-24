@@ -7,7 +7,7 @@ components, native to it, with the same names and the same behaviour.
 
 | What | Where |
 |---|---|
-| Values: colours (light and dark), type sizes, spacing, radii, durations, curves | one file, `design/tokens.json`; a script writes the CSS, the Rust and the Kotlin from it, and CI fails when a written file is out of date |
+| Values: colours (light and dark), type sizes, spacing, radii, durations, curves | one file, `design/tokens.json`; `node design/tokens.mjs` writes `web/src/tokens.css` from it (the Rust and the Kotlin come with the screens that need them), and CI fails when a written file is out of date |
 | Web components | `web/`, on Solid UI and UI SDK |
 | Desktop components | [gpui-design-system](https://github.com/KristenJestin/gpui-design-system), with Mélodie's theme |
 | Android components | `android/`, one module for the components, on Compose |
@@ -15,6 +15,9 @@ components, native to it, with the same names and the same behaviour.
 
 A generated file is never edited by hand. **No value is written in a screen**: a colour, a size or a duration
 that is not a token is a defect.
+
+**A text colour says in `design/tokens.json` which grounds it is written on** (`text-on`), and CI refuses a pair
+under 4.5:1. A screen that writes it on another ground adds that ground there first.
 
 ## Components
 
@@ -30,8 +33,10 @@ that is not a token is a defect.
 
 ## The look
 
-- Warm neutrals. **One pink, kept for the state of the music**: what plays, what is liked. It is never used for
-  a button or a chart.
+- Warm neutrals and **one pink, the primary colour**: the main button of a page, the focus ring, the logo, and the
+  state of the music (what plays, what is liked). The prototype's `--primary` is black or white: on this point
+  the tokens win.
+- One main button per page. The other buttons stay neutral, and so do charts, switches and sliders.
 - Hairlines and framed bands. No nested cards, no blur.
 - Status colours always come with an icon or a word.
 - Keyboard everywhere, a visible focus, a tooltip on every icon, readable at 200 % text.

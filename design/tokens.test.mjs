@@ -82,7 +82,8 @@ test("a token present in dark and missing in light is refused, by its name", () 
 
 test("a pair under the contrast is refused, by its name", () => {
   const quiet = { light: "#777777", dark: "#ffffff", "text-on": ["page"] }
-  assert.deepEqual(problems(small({ quiet })), ["contrast quiet on page (light): 4.48, under 4.5"])
+  // 4.478:1, said without rounding it up.
+  assert.deepEqual(problems(small({ quiet })), ["contrast quiet on page (light): 4.47, under 4.5"])
 })
 
 test("a pair just over the contrast is accepted", () => {
