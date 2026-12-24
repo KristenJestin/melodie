@@ -3,7 +3,7 @@ import { expect, shown, test } from "./page"
 // Tailwind says nothing of a utility without a token, `p-9`: it makes no rule for it, and the style is lost.
 test("every class has a rule", async ({ page }) => {
   await page.locator("[data-toast=info]").click()
-  await shown(page, "Dialog").getByRole("button").last().click()
+  await shown(page, "Dialog").getByRole("button").first().click()
   await expect(page.getByRole("dialog")).toBeVisible()
   const read = () =>
     page.evaluate(() => {

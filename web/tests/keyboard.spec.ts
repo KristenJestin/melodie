@@ -66,6 +66,23 @@ test("a dialog keeps the focus inside, and gives it back", async ({ page }) => {
   await expect(button).toBeFocused()
 })
 
+test("a question starts on its way out, does it only when told yes, and gives the focus back", async ({ page }) => {
+  const button = shown(page, "Dialog").getByRole("button", { name: "Supprimer la playlist" })
+  const question = page.getByRole("alertdialog")
+  const done = page.locator("[data-slot=toast]", { hasText: "Playlist supprimée" })
+  await button.press("Enter")
+  await expect(question.getByRole("button", { name: "Annuler" })).toBeFocused()
+  await page.keyboard.press("Enter")
+  await expect(question).toHaveCount(0)
+  await expect(button).toBeFocused()
+  await expect(done).toHaveCount(0)
+
+  await page.keyboard.press("Enter")
+  await question.getByRole("button", { name: "Supprimer" }).press("Enter")
+  await expect(done).toHaveCount(1)
+  await expect(button).toBeFocused()
+})
+
 test("the focus shows the name of an icon", async ({ page }) => {
   await page.getByRole("button", { name: "Annuler" }).first().focus()
   await shown(page, "Tooltip").getByRole("button").first().focus()

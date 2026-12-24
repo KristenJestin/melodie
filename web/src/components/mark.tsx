@@ -66,16 +66,18 @@ function draw(svg: SVGSVGElement, size: () => number, palette: typeof colours, o
   let line: Pose | undefined
   let filled = { from: 0, to: 0, since: 0 }
 
-  const passed = (start: number, name: "fold") => Math.min(1, (performance.now() - start) / duration(name))
+  // How long a change of state takes, read when it is asked, not at every frame.
+  let change = 0
+  const passed = (start: number) => Math.min(1, (performance.now() - start) / change)
   const fill = () => {
-    const k = still() ? 1 : passed(filled.since, "fold")
+    const k = still() ? 1 : passed(filled.since)
     return filled.from + (filled.to - filled.from) * (1 - (1 - k) ** 3)
   }
 
   function paint() {
     if (!state || !visible) return moving.delete(paint)
     const t = (performance.now() - since) / 1000
-    const k = passed(since, "fold")
+    const k = passed(since)
     if (still()) {
       // The state is still told, by its colours, its flat line and its word.
       line = state === "progress" ? pose(state, 0, filled.to) : state === "lost" ? pose(state, 5) : pose("rest")
@@ -96,7 +98,7 @@ function draw(svg: SVGSVGElement, size: () => number, palette: typeof colours, o
       path.setAttribute("stroke-width", String(width))
       path.setAttribute("stroke-linejoin", "round")
     })
-    const ended = state === "rest" || (state === "progress" && passed(filled.since, "fold") === 1) || (state === "done" && t > DONE)
+    const ended = state === "rest" || (state === "progress" && passed(filled.since) === 1) || (state === "done" && t > DONE)
     if (still() || (k === 1 && ended)) moving.delete(paint)
     else {
       moving.add(paint)
@@ -123,6 +125,7 @@ function draw(svg: SVGSVGElement, size: () => number, palette: typeof colours, o
 
   return {
     go(next: MarkState, progress: number) {
+      change = duration("fold")
       if (progress !== filled.to) filled = { from: loading(state) ? fill() : progress, to: progress, since: performance.now() }
       if (next === (asked?.state ?? state)) return void paint()
       if (asked) clearTimeout(asked.timer)

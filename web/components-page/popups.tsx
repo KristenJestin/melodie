@@ -3,9 +3,10 @@ import { createSignal, For } from "solid-js"
 
 import { Icon } from "~/components/icon"
 import { Button } from "~/components/ui/button"
-import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogTitle, DialogTrigger } from "~/components/ui/dialog"
+import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle, DialogTrigger } from "~/components/ui/dialog"
 import { Input } from "~/components/ui/input"
 import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from "~/components/ui/menu"
+import { Question } from "~/components/ui/question"
 import { toast } from "~/components/ui/toast"
 import { IconButton } from "~/components/ui/tooltip"
 import { words } from "~/lib/language"
@@ -15,14 +16,14 @@ const w = words({
   fr: {
     more: "Autres actions", rename: "Renommer", queue: "Ajouter à la file", export: "Exporter", delete: "Supprimer",
     invite: "Inviter quelqu’un", inviteText: "Le lien ouvre la création de compte. Il marche une fois, pendant 7 jours.", name: "Nom", copy: "Copier le lien", cancel: "Annuler",
-    remove: "Supprimer la playlist", removeTitle: "Supprimer « Matins lents » ?", removeText: "Elle reste 30 jours dans les playlists supprimées.",
+    remove: "Supprimer la playlist", removeTitle: "Supprimer « Matins lents » ?", removeText: "Elle reste 30 jours dans les playlists supprimées.", removed: "Playlist supprimée",
     like: "Ajouter aux favoris", unlike: "Retirer des favoris",
     plain: "Lien copié", success: "Playlist enregistrée", info: "Analyse à 3 h", infoText: "Elle prend quelques minutes, la musique continue.", warning: "Le disque est presque plein", error: "La playlist n’a pas pu être enregistrée", retry: "Réessayer", loading: "Export en cours",
   },
   en: {
     more: "More actions", rename: "Rename", queue: "Add to the queue", export: "Export", delete: "Delete",
     invite: "Invite someone", inviteText: "The link opens the creation of an account. It works once, for 7 days.", name: "Name", copy: "Copy the link", cancel: "Cancel",
-    remove: "Delete the playlist", removeTitle: "Delete “Slow mornings”?", removeText: "It stays 30 days in the deleted playlists.",
+    remove: "Delete the playlist", removeTitle: "Delete “Slow mornings”?", removeText: "It stays 30 days in the deleted playlists.", removed: "Playlist deleted",
     like: "Add to the favorites", unlike: "Remove from the favorites",
     plain: "Link copied", success: "Playlist saved", info: "Scan at 3 am", infoText: "It takes a few minutes, the music goes on.", warning: "The disk is almost full", error: "The playlist could not be saved", retry: "Try again", loading: "Exporting",
   },
@@ -58,17 +59,7 @@ export const Dialogs = () => (
           </div>
         </DialogContent>
       </Dialog>
-      <Dialog>
-        <DialogTrigger render={(part) => <Button {...part} variant="destructive" />}>{w.remove}</DialogTrigger>
-        <DialogContent>
-          <DialogTitle>{w.removeTitle}</DialogTitle>
-          <DialogDescription>{w.removeText}</DialogDescription>
-          <DialogFooter>
-            <DialogClose render={(part) => <Button {...part} />}>{w.cancel}</DialogClose>
-            <DialogClose render={(part) => <Button {...part} variant="destructive" />}>{w.delete}</DialogClose>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      <Question title={w.removeTitle} text={w.removeText} yes={w.delete} onYes={() => toast(w.removed)} trigger={(part) => <Button {...part} variant="destructive">{w.remove}</Button>} />
     </div>
   </Shown>
 )

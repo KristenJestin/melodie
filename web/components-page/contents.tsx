@@ -1,4 +1,4 @@
-import { ArrowDownAZ, ListMusic, Play, Trash2, Volume2 } from "lucide"
+import { ArrowDownAZ, ListMusic, Play, Plus, RefreshCw, Trash2, Volume2 } from "lucide"
 import { createSignal, For, Show } from "solid-js"
 
 import { Cover } from "~/components/cover"
@@ -102,8 +102,8 @@ export const Tables = () => {
 export const Empties = () => (
   <Shown name="Empty">
     <div class="grid gap-24">
-      <div class="rounded-xl border"><Empty icon={ListMusic} title={w.empty} text={w.emptyText}><Button>{w.create}</Button></Empty></div>
-      <div class="rounded-xl border"><Empty error title={w.failed} text={w.failedText}><Button>{w.retry}</Button></Empty></div>
+      <div class="rounded-xl border"><Empty icon={ListMusic} title={w.empty} text={w.emptyText}><Button><Icon of={Plus} />{w.create}</Button></Empty></div>
+      <div class="rounded-xl border"><Empty error title={w.failed} text={w.failedText}><Button><Icon of={RefreshCw} />{w.retry}</Button></Empty></div>
     </div>
   </Shown>
 )

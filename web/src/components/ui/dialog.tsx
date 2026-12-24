@@ -21,13 +21,16 @@ const DialogClose = (props: Classed<ComponentProps<typeof DialogPrimitive.Dialog
 
 /** A dialog stands in the middle of the window, and grows from the button that opened it, which still has the focus
  *  when the dialog is made. */
-const fromOpener = (dialog: HTMLElement) => {
+export const fromOpener = (dialog: HTMLElement) => {
   const opener = document.activeElement?.getBoundingClientRect()
   if (!opener?.width || document.activeElement === document.body) return
   const x = opener.x + opener.width / 2 - innerWidth / 2
   const y = opener.y + opener.height / 2 - innerHeight / 2
   dialog.style.setProperty("--transform-origin", `calc(50% + ${x}px) calc(50% + ${y}px)`)
 }
+
+export const dialogLook =
+  "pop pop-large fixed inset-0 z-50 m-auto grid h-fit max-h-[calc(100%-var(--space-32))] w-[calc(100%-var(--space-32))] max-w-dialog overflow-y-auto rounded-xl border border-edge bg-popover bg-clip-padding p-16 text-popover-foreground outline-none"
 
 const DialogContent = (props: Classed<ComponentProps<typeof DialogPrimitive.DialogContent>>) => {
   const rest = omit(props, "children", "class")
@@ -37,10 +40,7 @@ const DialogContent = (props: Classed<ComponentProps<typeof DialogPrimitive.Dial
       <DialogPrimitive.DialogContent
         ref={fromOpener}
         {...rest}
-        class={cn(
-          "pop pop-large fixed inset-0 z-50 m-auto grid h-fit max-h-[calc(100%-var(--space-32))] w-[calc(100%-var(--space-32))] max-w-dialog gap-16 overflow-y-auto rounded-xl border border-edge bg-popover bg-clip-padding p-16 text-popover-foreground outline-none",
-          props.class
-        )}
+        class={cn(dialogLook, "gap-16", props.class)}
       >
         {props.children}
         <DialogPrimitive.DialogClose
