@@ -64,8 +64,11 @@ JNA's own library adds 0.18 MB for a phone, 0.04 compressed
 | Search, two letters (`ri`) | 37.1 ms | 26.0 ms | 250.0 ms |
 | Mix of 50, the library read again each time | 104.9 ms | 106.7 ms | 439.9 ms |
 
-Opening the copy took 1.0 ms. The desktop aims at a search under 30 ms: a common word is over it here, at the
-median. Why, and why the slowest are so far from the median, was not looked into.
+**These times are orders of magnitude only.** [Another run](https://github.com/KristenJestin/melodie/actions/runs/51669544689)
+of the same code gave 0.3, 69.1, 15.8 and 49.1 ms at the median, in the same order: up to twice as much, or half.
+
+Opening the copy took 1.0 ms. The desktop aims at a search under 30 ms: a common word is over it at the median
+in both runs. Why, and why the slowest are so far from the median, was not looked into.
 
 The translated `arm64-v8a` library took 7.5, 90.8, 62.2 and 119.5 ms at the median, in the same order. That
 measures the translation more than the core.
