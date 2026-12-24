@@ -17,12 +17,15 @@ What runs, all of it from [`deploy/compose.yml`](../deploy/compose.yml):
 
 ## Before
 
-- A Linux machine (x86_64 or arm64) with Docker Engine, its Compose plugin (`docker compose version`), `curl` and
-  `openssl`.
+- A Linux machine (x86_64 or arm64) with Docker Engine, its Compose plugin, `curl` and `openssl`.
 - **Two names** that lead to it on your network, one for Mélodie and one for the login. Here `music.home.arpa`
   and `login.home.arpa`: `home.arpa` is the domain kept for private networks.
 - HTTPS on both. Passkeys and the session cookie do not work without it. A reverse proxy you already have does it,
   see "With your own proxy"; else the one of the compose file does.
+
+```sh
+docker compose version
+```
 
 ## 1. The files
 
