@@ -64,7 +64,25 @@ test("a menu closes faster than it opens, and grows from its button", async ({ p
 
 const titles = (page: Page) => shown(page, "Table").locator("tbody tr")
 
-test("rows that are sorted move to their new place, and turn back from where they are", async ({ page }) => {
+test("a row on its way leaves again from where it is", async ({ page }) => {
+  await titles(page).first().scrollIntoViewIfNeeded()
+  await last(page, "settle", 3000)
+  const jump = await shown(page, "Table").evaluate(async (box) => {
+    const row = [...box.querySelectorAll("tbody tr")].find((one) => one.textContent!.includes("Sous la lampe"))!
+    const top = () => row.getBoundingClientRect().top
+    box.querySelector("button")!.click()
+    await new Promise((resolve) => setTimeout(resolve, 500))
+    const before = top()
+    box.querySelector<HTMLButtonElement>("[aria-label='Retirer Bruine']")!.click()
+    await new Promise(requestAnimationFrame)
+    return { by: Math.abs(top() - before), moving: getComputedStyle(row).translate }
+  })
+  expect(jump.moving).not.toBe("none")
+  // The place of a row is 52 further.
+  expect(jump.by).toBeLessThan(20)
+})
+
+test("rows that are sorted move to their new place", async ({ page }) => {
   await titles(page).first().scrollIntoViewIfNeeded()
   await last(page, "settle", 3000)
   const top = () => titles(page).filter({ hasText: "Sous la lampe" }).evaluate((row) => row.getBoundingClientRect().top)
