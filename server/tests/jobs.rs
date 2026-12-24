@@ -272,7 +272,9 @@ async fn listed(address: SocketAddr) -> Vec<Value> {
 
 /// Straight to the output: what `println!` says is kept from it when a test passes.
 fn say(what: &str) {
-    writeln!(std::io::stderr(), "{what}").unwrap();
+    std::io::stderr()
+        .write_all(format!("{what}\n").as_bytes())
+        .unwrap();
 }
 
 /// "How to verify", 1. The process is killed, it has no say in it.
