@@ -122,6 +122,9 @@ jobs:
         timeout-minutes: 5
       - run: .github/parts/test.sh
         timeout-minutes: 5
+      - name: Every crate has a part that tests it
+        timeout-minutes: 5
+        run: .github/parts/crates.sh
       - name: Every part asked for is green
         timeout-minutes: 5
         env:

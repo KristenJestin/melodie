@@ -157,7 +157,7 @@ git config core.hooksPath .githooks     # once per clone: the commit-msg and pre
 **A pull request into `dev` builds only the parts it touches**, and what depends on them; a push builds
 everything, and so does a path no rule names. A part is `.github/parts/<part>.paths` (the paths that touch
 it) and `.github/workflows/<part>.yml` (its checks); `ci.yml` has a place for each part to come, a job and
-a line in the `needs` of `verify`.
+a line in the `needs` of `verify`. A crate no part tests makes `verify` red.
 
 ### The tracker
 
