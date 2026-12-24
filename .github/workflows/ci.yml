@@ -92,6 +92,10 @@ jobs:
   # server
 
   # web
+  web:
+    needs: changes
+    if: fromJSON(needs.changes.outputs.parts).web
+    uses: ./.github/workflows/web.yml
 
   # android
 
@@ -115,6 +119,7 @@ jobs:
       # server
 
       # web
+      - web
 
       # android
 

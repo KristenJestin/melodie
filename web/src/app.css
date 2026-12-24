@@ -1,0 +1,57 @@
+@import "@ui-sdk/core/layer.css";
+@layer base, utilities;
+@import "tailwindcss/preflight.css" layer(base);
+@import "tailwindcss/utilities.css" layer(utilities);
+@import "@fontsource-variable/inter";
+@import "./tokens.css";
+@import "./theme.css";
+@import "./motion.css";
+
+@custom-variant dark (&:is(.dark *));
+
+@layer base {
+  * {
+    border-color: var(--border);
+    scrollbar-width: thin;
+    scrollbar-color: var(--selected) transparent;
+  }
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+  body {
+    background: var(--shell);
+    color: var(--foreground);
+    font-family: "Inter Variable", ui-sans-serif, system-ui, sans-serif;
+    font-size: var(--text-body);
+    line-height: var(--text-body-line);
+    font-feature-settings: "cv11", "ss03";
+    -webkit-font-smoothing: antialiased;
+  }
+  button:not(:disabled) {
+    cursor: pointer;
+  }
+  h1,
+  h2,
+  h3 {
+    text-wrap: balance;
+  }
+  input,
+  textarea {
+    caret-color: var(--primary-line);
+  }
+  ::selection {
+    background: var(--primary);
+    color: var(--primary-foreground);
+  }
+  /* The one focus of every component. */
+  :focus-visible {
+    outline: var(--space-2) solid var(--ring);
+    outline-offset: var(--space-2);
+  }
+}
+
+@utility tnum {
+  font-variant-numeric: tabular-nums;
+}
