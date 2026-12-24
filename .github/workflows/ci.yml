@@ -100,6 +100,10 @@ jobs:
   # android
 
   # design
+  design:
+    needs: changes
+    if: fromJSON(needs.changes.outputs.parts).design
+    uses: ./.github/workflows/design.yml
 
   # The one required check of the build. It always runs: GitHub takes a required check that is skipped
   # for a green one.
@@ -120,6 +124,7 @@ jobs:
       # android
 
       # design
+      - design
 
     runs-on: ubuntu-latest
     steps:

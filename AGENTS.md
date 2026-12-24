@@ -47,10 +47,11 @@ repository; nothing of it lives here.
 | `desktop/player/` | the daemon and the command line, the program `melodie` | `melodie-desktop-player` |
 | `desktop/window/` | the window (GPUI) | `melodie-desktop` |
 | `server/` | the server: one module per part in `server/src/parts/`, with its routes and its migrations; `openapi.json` is generated | `melodie-server` |
+| `design/` | the values of the look, and the script that writes them for each surface | |
 | `docs/` | the pages above | |
 | `tools/`, `dist/`, `.github/` | checks, packaging, install, CI | |
 
-To come, each with its issue: `protocol/`, `web/`, `android/`, `design/`.
+To come, each with its issue: `protocol/`, `web/`, `android/`.
 
 ## Commands
 
@@ -61,6 +62,7 @@ cargo test                              # the desktop; the server is always name
 cargo test -p melodie-server            # needs initdb and postgres, starts its own
 cargo clippy --all-targets -- -D warnings
 cargo fmt --check
+node design/tokens.mjs                  # after a change of design/tokens.json: writes web/src/tokens.css
 tools/commit-message.sh --range origin/dev..HEAD
 git config core.hooksPath .githooks     # once per clone: the commit-msg and pre-commit hooks
 ```
