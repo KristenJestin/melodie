@@ -1,0 +1,6 @@
+Dockerfile
+.dockerignore
+deploy/
+# CI follows it line by line.
+docs/server-install.md
+server/

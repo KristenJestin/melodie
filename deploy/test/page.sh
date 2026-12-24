@@ -1,0 +1,89 @@
+#!/usr/bin/env bash
+# Follows docs/server-install.md line by line: every block marked `sh` is run, in order, in one shell.
+# Then checks what the page promises. It writes in /etc/hosts and takes the port 443: for the machine of
+# a CI run, thrown away afterwards, never for another.
+#
+#   deploy/test/page.sh <version of the image> [<address of the folder deploy/>]
+#
+# Without an address, the files are those of this copy of the repository.
+set -euo pipefail
+
+if [ "${CI:-}" != true ]; then
+  echo 'page.sh changes the machine it runs on: CI only' >&2
+  exit 1
+fi
+
+root=$(cd "$(dirname "$0")/../.." && pwd)
+page=$root/docs/server-install.md
+work=$(mktemp -d)
+failed=0
+
+# report <scenario> <expected> <got>
+report() {
+  if [ "$2" = "$3" ]; then
+    echo "ok: $1"
+  else
+    echo "FAILED: $1: expected '$2', got '$3'"
+    failed=1
+  fi
+}
+
+# replace <what the page says> <what this machine needs>: red when the page no longer says it
+replace() {
+  if ! grep -qF -- "$1" "$work/steps.sh"; then
+    echo "the page no longer holds: $1" >&2
+    exit 1
+  fi
+  sed -i "s|$1|$2|" "$work/steps.sh"
+}
+
+awk '/^```sh$/ { on = 1; next } /^```$/ { on = 0 } on' "$page" > "$work/steps.sh"
+replace 'https://raw.githubusercontent.com/KristenJestin/melodie/dev/deploy' "${2:-file://$root/deploy}"
+replace 192.0.2.10 127.0.0.1
+replace MELODIE_VERSION=beta "MELODIE_VERSION=$1"
+
+# The music of the page. Everybody may write in it: only the container is there to refuse.
+sudo mkdir -p /srv/music
+sudo chmod 777 /srv/music
+echo invented > /srv/music/track.flac
+
+export COMPOSE_PROGRESS=quiet
+# `-v` and not `-x`: the lines as they are written, without what they generate.
+cd "$work"
+if ! bash -euvo pipefail steps.sh; then
+  echo 'FAILED: a line of the page'
+  cd "$work/melodie" && docker compose ps --all && docker compose logs --tail 60
+  exit 1
+fi
+echo 'ok: the page, followed line by line, up to /readyz and the page of the provider over HTTPS'
+
+cd "$work/melodie"
+ask() { curl -sS -m 10 --cacert melodie-ca.crt "$@"; }
+
+report 'the provider knows its public address' https://login.home.arpa/auth/v1 \
+  "$(ask https://login.home.arpa/auth/v1/.well-known/openid-configuration | jq -r .issuer | sed 's|/$||')"
+report 'every service that stays has a health check, and is healthy' 'database proxy rauthy server' \
+  "$(docker compose ps --format json | jq -rs 'map(select(.Health == "healthy").Service) | sort | join(" ")')"
+report 'the music is read' invented "$(docker compose exec -T server cat /music/track.flac)"
+report 'the music cannot be written' refused \
+  "$(docker compose exec -T server touch /music/new && echo written || echo refused)"
+
+before=$(ask https://music.home.arpa/v1/info)
+docker compose exec -T server touch /cache/old
+docker compose down
+docker volume rm melodie_cache
+docker compose up -d --wait
+report 'with /cache emptied and the containers made again, it starts' 200 \
+  "$(ask -o /dev/null -w '%{http_code}' https://music.home.arpa/readyz)"
+report 'the cache was emptied' '' "$(docker compose exec -T server ls /cache)"
+report 'it is the same server as before' "$before" "$(ask https://music.home.arpa/v1/info)"
+
+docker compose logs > "$work/log"
+leaked=no
+while read -r secret; do
+  if grep -qF -- "$secret" "$work/log"; then leaked=yes; fi
+done < <(cat secrets/database-password && grep -oE '"[^"]{16,}"' secrets/rauthy.toml | tr -d '"')
+report 'no secret is in the logs' no "$leaked"
+
+docker compose down --volumes
+exit "$failed"

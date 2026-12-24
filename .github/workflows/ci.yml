@@ -95,6 +95,14 @@ jobs:
     if: fromJSON(needs.changes.outputs.parts).server
     uses: ./.github/workflows/server.yml
 
+  image:
+    needs: changes
+    if: fromJSON(needs.changes.outputs.parts).image
+    # Built and checked, never published: this run could not.
+    permissions:
+      contents: read
+    uses: ./.github/workflows/image.yml
+
   # web
   web:
     needs: changes
@@ -126,6 +134,7 @@ jobs:
 
       # server
       - server
+      - image
 
       # web
       - web

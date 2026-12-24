@@ -1,0 +1,113 @@
+# The image of the server, built and checked on both processors. Called by ci.yml, which publishes nothing,
+# and by beta.yml and release.yml, which do: only they give the token the right to (`packages: write`).
+#
+# What is published is what was checked, and a name that moves (`beta`, `latest`) comes last, once the
+# published image was pulled without an account and started: a broken image never takes it.
+name: image
+
+on:
+  workflow_call:
+    inputs:
+      version:
+        type: string
+        default: 0.0.0-dev
+      publish:
+        type: boolean
+        default: false
+      # The name that moves to this version. Empty: none.
+      moving:
+        type: string
+        default: ''
+
+env:
+  IMAGE: ghcr.io/kristenjestin/melodie-server
+  VERSION: ${{ inputs.version }}
+
+jobs:
+  image:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: amd64, runner: ubuntu-24.04 }
+          - { arch: arm64, runner: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+        timeout-minutes: 5
+        with:
+          persist-credentials: false
+      - name: Build
+        timeout-minutes: 40
+        run: docker build --build-arg MELODIE_VERSION="$VERSION" --tag "$IMAGE:$VERSION" .
+      - name: The image by itself
+        timeout-minutes: 10
+        run: deploy/test/image.sh "$IMAGE:$VERSION"
+      - name: The install page, followed line by line
+        if: always()
+        timeout-minutes: 15
+        run: deploy/test/page.sh "$VERSION"
+      - name: Push what was checked
+        if: inputs.publish
+        timeout-minutes: 15
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ARCH: ${{ matrix.arch }}
+        run: |
+          echo "$TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          docker tag "$IMAGE:$VERSION" "$IMAGE:$VERSION-$ARCH"
+          docker push "$IMAGE:$VERSION-$ARCH"
+          docker logout ghcr.io
+
+  publish:
+    if: inputs.publish
+    needs: image
+    runs-on: ubuntu-24.04
+    steps:
+      - name: One name for both processors
+        timeout-minutes: 10
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          echo "$TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          docker buildx imagetools create --tag "$IMAGE:$VERSION" "$IMAGE:$VERSION-amd64" "$IMAGE:$VERSION-arm64"
+          docker logout ghcr.io
+
+  # As a person does it: no login. Red here and nowhere before means that the package is not public.
+  published:
+    if: inputs.publish
+    needs: publish
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+        timeout-minutes: 5
+        with:
+          persist-credentials: false
+      - name: Pull it without an account
+        timeout-minutes: 10
+        run: docker pull "$IMAGE:$VERSION"
+      - name: The image by itself
+        timeout-minutes: 10
+        run: deploy/test/image.sh "$IMAGE:$VERSION"
+      - name: The install page, with the files it names
+        timeout-minutes: 15
+        run: deploy/test/page.sh "$VERSION" "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$GITHUB_SHA/deploy"
+
+  move:
+    if: inputs.publish && inputs.moving != ''
+    needs: published
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Move the name to this version
+        timeout-minutes: 10
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          MOVING: ${{ inputs.moving }}
+        run: |
+          echo "$TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          docker buildx imagetools create --tag "$IMAGE:$MOVING" "$IMAGE:$VERSION"
+          docker logout ghcr.io
