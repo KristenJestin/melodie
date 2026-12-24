@@ -1,0 +1,174 @@
+@layer ui-sdk;
+
+@import "tailwindcss";
+@import "./solid-ui.css";
+@import "./inter.css";
+
+/* Mélodie's web tokens. Warm neutrals, one accent kept for music state. */
+:root {
+  color-scheme: light;
+  --radius: 0.5rem;
+  --shell: #fafafa;
+  --background: #ffffff;
+  --raised: #fafafa;
+  --frame: #fcfcfb;
+  --foreground: #18181a;
+  --card: #ffffff;
+  --card-foreground: #18181a;
+  --popover: #ffffff;
+  --popover-foreground: #18181a;
+  --primary: #18181a;
+  --primary-foreground: #ffffff;
+  --secondary: #ffffff;
+  --secondary-foreground: #18181a;
+  --muted: #f3f3f2;
+  --muted-foreground: #5f5e5c;
+  --tertiary: #716f6c;
+  --accent: #f3f3f2;
+  --accent-foreground: #18181a;
+  --selected: #ebebea;
+  --border: #e8e7e5;
+  --line: #efeeec;
+  --input: #dddcd9;
+  --ring: #8b8986;
+  --track: #dddcd9;
+  --wave: #c9c7c3;
+  --wave-near: #8b8986;
+  --brand: #c42c63;
+  --brand-ink: #ffffff;
+  --mark-note: #14120f;
+  --ok: #147a3d;
+  --ok-bg: #e3f6ea;
+  --warn: #a04b00;
+  --warn-bg: #fdeedd;
+  --bad: #c22a33;
+  --bad-bg: #fdeaea;
+  --info: #1f5fbf;
+  --info-bg: #e7f0fd;
+  --destructive: #c22a33;
+}
+.dark {
+  color-scheme: dark;
+  --shell: #121110;
+  --background: #171615;
+  --raised: #1e1d1c;
+  --frame: #1b1a19;
+  --foreground: #ecebe9;
+  --card: #171615;
+  --card-foreground: #ecebe9;
+  --popover: #1e1d1c;
+  --popover-foreground: #ecebe9;
+  --primary: #f5f4f2;
+  --primary-foreground: #18181a;
+  --secondary: #1e1d1c;
+  --secondary-foreground: #ecebe9;
+  --muted: #252423;
+  --muted-foreground: #aaa8a5;
+  --tertiary: #8f8d8a;
+  --accent: #2b2a28;
+  --accent-foreground: #ecebe9;
+  --selected: #383735;
+  --border: #2c2b29;
+  --line: #232220;
+  --input: #383735;
+  --ring: #898784;
+  --track: #3b3a37;
+  --wave: #4b4946;
+  --wave-near: #898784;
+  --brand: #fb749f;
+  --brand-ink: #2a0b16;
+  --mark-note: #ece5d8;
+  --ok: oklch(0.792 0.18 151.711);
+  --ok-bg: oklch(0.266 0.065 152.934 / 0.7);
+  --warn: oklch(0.82 0.15 75);
+  --warn-bg: oklch(0.31 0.07 60 / 0.7);
+  --bad: oklch(0.75 0.16 22);
+  --bad-bg: oklch(0.29 0.08 22 / 0.7);
+  --info: oklch(0.76 0.13 254);
+  --info-bg: oklch(0.29 0.08 258 / 0.7);
+  --destructive: oklch(0.75 0.16 22);
+}
+
+@theme inline {
+  --font-sans: "Inter Variable", ui-sans-serif, system-ui, sans-serif;
+  --color-shell: var(--shell);
+  --color-raised: var(--raised);
+  --color-frame: var(--frame);
+  --color-tertiary: var(--tertiary);
+  --color-selected: var(--selected);
+  --color-line: var(--line);
+  --color-track: var(--track);
+  --color-wave: var(--wave);
+  --color-wave-near: var(--wave-near);
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --color-brand: var(--brand);
+  --color-brand-ink: var(--brand-ink);
+  --color-ok: var(--ok);
+  --color-ok-bg: var(--ok-bg);
+  --color-warn: var(--warn);
+  --color-warn-bg: var(--warn-bg);
+  --color-bad: var(--bad);
+  --color-bad-bg: var(--bad-bg);
+  --color-info: var(--info);
+  --color-info-bg: var(--info-bg);
+}
+
+@layer base {
+  html, body, #root { height: 100%; }
+  body {
+    @apply bg-shell text-foreground;
+    font-size: 13px;
+    line-height: 18px;
+    font-feature-settings: "cv11", "ss03";
+    -webkit-font-smoothing: antialiased;
+    overflow: hidden;
+  }
+  button, a, [role="menuitem"], [role="tab"] { -webkit-tap-highlight-color: transparent; }
+  button:not(:disabled), [role="button"] { cursor: pointer; }
+  ::selection { background: color-mix(in oklch, var(--brand) 35%, transparent); }
+  * { scrollbar-width: thin; scrollbar-color: var(--selected) transparent; }
+  :focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+  h1, h2, h3 { text-wrap: balance; }
+  input, textarea { caret-color: var(--brand); }
+}
+
+@utility tnum { font-variant-numeric: tabular-nums; }
+@utility scroller { overflow-y: auto; overscroll-behavior: contain; }
+#contenu { scroll-padding-top: 64px; }
+
+/* A page title that stays: `shrink` (kit.tsx) measures it and gives how far it has gone, --k from 0 to 1.
+   It sticks with all but its last 52px above the edge, so its height never changes and nothing jumps. */
+.head { --px: 16px; --pt: 24px; display: flex; align-items: flex-end; justify-content: space-between; column-gap: 24px; margin-bottom: 14px; }
+.head[data-tight] { display: contents; }
+.head[data-tight] > .head-text { margin-bottom: 4px; }
+.head[data-tight] > .head-actions { margin-bottom: 20px; }
+.head:not([data-tight]), .head[data-tight] > .head-text {
+  position: sticky; top: calc(-1 * var(--slack, 0px)); z-index: 20; background: var(--background);
+  margin-inline: calc(-1 * var(--px)); margin-top: calc(-1 * var(--pt)); padding: var(--pt) var(--px) 10px;
+  box-shadow: 0 1px 0 color-mix(in srgb, var(--border) calc(var(--k, 0) * 100%), transparent);
+}
+@media (width >= 640px) { .head { --px: 32px; --pt: 36px; } }
+.head-text { flex: 1 1 0; min-width: 0; }
+.head h1 { transform-origin: 0 50%; transform: translateY(calc(var(--k, 0) * var(--drop, 0px))) scale(calc(1 - 0.3334 * var(--k, 0))); }
+.head-more { opacity: calc(1 - 2.2 * var(--k, 0)); }
+
+/* The bar of a page that opens on a large picture: it settles once that picture has gone. */
+.stuck { position: sticky; top: 0; z-index: 20; height: 0; }
+.stuck > div { opacity: 0; transform: translateY(-8px); visibility: hidden; transition: opacity 160ms ease-out, transform 220ms var(--ease-out), visibility 0s 160ms; }
+.stuck[data-on] > div { opacity: 1; transform: none; visibility: visible; transition-delay: 0s; }
+
+/* The playing marker: three bars, still when the music is paused. */
+.bars { display: inline-flex; align-items: flex-end; gap: 2px; height: 12px; width: 12px; }
+.bars i { flex: 1; height: 100%; background: var(--brand); border-radius: 1px; transform-origin: bottom; transform: scaleY(0.35); }
+.bars[data-on="true"] i { animation: bars 900ms cubic-bezier(0.4, 0, 0.4, 1) infinite alternate; }
+.bars i:nth-child(2) { animation-delay: -500ms !important; }
+.bars i:nth-child(3) { animation-delay: -250ms !important; }
+@keyframes bars { from { transform: scaleY(0.25); } to { transform: scaleY(1); } }
+
+/* Every page change: a short settle, from an already visible state. */
+.page { animation: settle 220ms cubic-bezier(0.16, 1, 0.3, 1); }
+@keyframes settle { from { opacity: 0.4; transform: translateY(4px); } }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 1ms !important; animation-iteration-count: 1 !important; transition-duration: 1ms !important; }
+}
