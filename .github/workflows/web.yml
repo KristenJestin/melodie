@@ -21,26 +21,31 @@ jobs:
           cache-dependency-path: web/package-lock.json
       - run: npm ci --ignore-scripts
         timeout-minutes: 5
-      - run: node --test tools/*.test.mjs
-        timeout-minutes: 5
-      # Even when a step before it fails: they say different things.
-      - name: No colour, size or duration is written
-        if: always()
-        run: npm run values
-        timeout-minutes: 5
-      - run: npm run types
-        timeout-minutes: 5
-      - name: Build the application, without the page of the components
-        run: npm run build && ! grep -rl data-shown dist
-        timeout-minutes: 5
       - run: npm run build:components
         timeout-minutes: 5
+      # Each one even when another fails: they say different things.
+      - name: The application is built without the page of the components
+        if: ${{ !cancelled() }}
+        run: npm run build && ! grep -rl data-shown dist
+        timeout-minutes: 5
+      - run: npm run types
+        if: ${{ !cancelled() }}
+        timeout-minutes: 5
+      - run: node --test tools/*.test.mjs
+        if: ${{ !cancelled() }}
+        timeout-minutes: 5
+      - name: No colour, size or duration is written
+        if: ${{ !cancelled() }}
+        run: npm run values
+        timeout-minutes: 5
       - run: npx playwright install --with-deps --only-shell chromium
+        if: ${{ !cancelled() }}
         timeout-minutes: 10
       - run: npx playwright test
+        if: ${{ !cancelled() }}
         timeout-minutes: 15
       - name: Keep the captures
-        if: always()
+        if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v4
         timeout-minutes: 5
         with:

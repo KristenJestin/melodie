@@ -24,7 +24,7 @@ test("a size written in a component is refused", () => {
 })
 
 test("a size that is not a token is refused", () => {
-  refused("a size", 'class="p-9"', 'class="sm:h-13 flex"', 'class="-mt-3"', "<Mark size={23} />", "{ width: 150 }")
+  refused("a size", 'class="p-9"', 'class="sm:h-13 flex"', 'class="-mt-5"', "<Mark size={23} />", "{ width: 150 }")
   accepted('class="p-8 sm:h-32 -mt-4 gap-0"', "<Mark size={24} />")
 })
 
@@ -40,6 +40,8 @@ test("what has no unit, a keyword or a token is accepted", () => {
     "transition: opacity var(--duration-hover) var(--ease-out);",
     'class="bg-muted text-body text-foreground max-w-dialog duration-answer"',
     'class="grid-cols-[auto_1fr] w-[calc(100%-var(--space-32))]"',
+    'class="last:border-b-0"',
+    "width: calc(100vw - var(--space-32));",
     "setTimeout(show, 0)",
   )
 })

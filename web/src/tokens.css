@@ -39,6 +39,8 @@
   --track: #dddcd9;
   --wave: #c9c7c3;
   --wave-near: #8b8986;
+  --thumb: #ffffff;
+  --halo: #8b898680;
   --scrim: #00000080;
   --ok: #147a3d;
   --ok-bg: #e3f6ea;
@@ -100,6 +102,7 @@
   --weight-semibold: 600;
 
   --space-2: 0.125rem;
+  --space-3: 0.1875rem;
   --space-4: 0.25rem;
   --space-6: 0.375rem;
   --space-8: 0.5rem;
@@ -189,6 +192,8 @@
   --track: #3b3a37;
   --wave: #4b4946;
   --wave-near: #898784;
+  --thumb: #ffffff;
+  --halo: #89878480;
   --scrim: #00000080;
   --ok: oklch(0.792 0.18 151.711);
   --ok-bg: oklch(0.266 0.065 152.934 / 0.7);

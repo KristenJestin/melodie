@@ -38,6 +38,8 @@
   --color-track: var(--track);
   --color-wave: var(--wave);
   --color-wave-near: var(--wave-near);
+  --color-thumb: var(--thumb);
+  --color-halo: var(--halo);
   --color-scrim: var(--scrim);
   --color-ok: var(--ok);
   --color-ok-bg: var(--ok-bg);
@@ -99,6 +101,7 @@
   --font-weight-semibold: var(--weight-semibold);
 
   --spacing-2: var(--space-2);
+  --spacing-3: var(--space-3);
   --spacing-4: var(--space-4);
   --spacing-6: var(--space-6);
   --spacing-8: var(--space-8);

@@ -4,15 +4,10 @@
 /* A menu, a tooltip: it comes out of what opened it, and closes faster than it opens. */
 @utility pop {
   transform-origin: var(--transform-origin);
-  transition: opacity var(--duration-hover) var(--ease-out), scale var(--duration-hover) var(--ease-out), translate var(--duration-hover) var(--ease-out);
+  animation: pop-in var(--duration-hover) var(--ease-out);
 
-  &[data-starting-style],
   &[data-ending-style] {
-    opacity: 0;
-    scale: 0.95;
-  }
-  &[data-ending-style] {
-    transition-duration: var(--duration-answer);
+    animation: pop-out var(--duration-hover) var(--ease-out) forwards;
   }
   &[data-side="top"]:is([data-starting-style], [data-ending-style]) {
     translate: 0 var(--space-8);
@@ -25,6 +20,46 @@
   }
   &[data-side="right"]:is([data-starting-style], [data-ending-style]) {
     translate: calc(-1 * var(--space-8)) 0;
+  }
+}
+
+@keyframes pop-in {
+  from {
+    opacity: 0;
+    scale: 0.95;
+  }
+}
+@keyframes pop-out {
+  from {
+    opacity: 1;
+    scale: 1;
+  }
+  to {
+    opacity: 0;
+    scale: 0.95;
+  }
+}
+
+/* A dialog: the same, and larger, so a little longer. */
+@utility pop-large {
+  transition-duration: var(--duration-panel);
+}
+
+/* A toast comes from the edge it stands on, and the others make room for it. */
+@utility toast {
+  translate: var(--toast-swipe-x, 0%) calc(-1 * (var(--toast-offset) + var(--toast-index) * var(--space-12)) + var(--toast-swipe-y, 0%));
+  transition: opacity var(--duration-settle) var(--ease-out), translate var(--duration-settle) var(--ease-out);
+
+  &[data-starting-style] {
+    opacity: 0;
+    translate: 0 100%;
+  }
+  &[data-ending-style] {
+    opacity: 0;
+    transition-duration: var(--duration-answer);
+  }
+  &[data-swiping] {
+    transition: none;
   }
 }
 

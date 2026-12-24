@@ -46,11 +46,12 @@ repository; nothing of it lives here.
 | `core/` | the local copy, sync, search, mixes, playlists, the socket's messages; shared by every application | `melodie-core` |
 | `desktop/player/` | the daemon and the command line, the program `melodie` | `melodie-desktop-player` |
 | `desktop/window/` | the window (GPUI) | `melodie-desktop` |
+| `web/` | the web application (Solid, Vite, Tailwind), and the page that shows its components | |
 | `design/` | the values of the look, and the script that writes them for each surface | |
 | `docs/` | the pages above | |
 | `tools/`, `dist/`, `.github/` | checks, packaging, install, CI | |
 
-To come, each with its issue: `protocol/`, `server/`, `web/`, `android/`.
+To come, each with its issue: `protocol/`, `server/`, `android/`.
 
 ## Commands
 
@@ -60,7 +61,8 @@ npm ci --ignore-scripts                 # once: the tests of the beta's version 
 cargo test
 cargo clippy --all-targets -- -D warnings
 cargo fmt --check
-node design/tokens.mjs                  # after a change of design/tokens.json: writes web/src/tokens.css
+node design/tokens.mjs                  # after a change of design/tokens.json: writes web/src/tokens.css and theme.css
+npm ci --ignore-scripts --prefix web    # once, then in web/: npm run values, types, build, test
 tools/commit-message.sh --range origin/dev..HEAD
 git config core.hooksPath .githooks     # once per clone: the commit-msg and pre-commit hooks
 ```

@@ -26,8 +26,9 @@ const rules = [
   ["a colour", new RegExp(`${start}(?:${painted})-(?:${colours})(?:-\\d+)?(?![\\w-])`, "g")],
   ["a colour", new RegExp(`(?:color|background|fill|stroke|border|outline)["']?\\s*[:=]\\s*[{"'\`]*(?:${colours})(?![\\w-])`, "gi")],
   ["a colour", new RegExp(`${start}(?:${painted})-[a-z][a-z-]*/\\d+`, "g")],
-  ["a size", /(?<![\w#.])\d*\.?\d+(?:px|rem|em|ch|ex|lh|rlh|cap|ic|pt|pc|cm|mm|in|vw|vh|vmin|vmax|cqw|cqh|cqi|cqb)(?![\w-])/gi],
-  ["a size", new RegExp(`${start}(?:${measured})-\\d+(?:\\.\\d+)?(?![\\w%-])`, "g")],
+  // The whole window is not a value of the look.
+  ["a size", /(?<![\w#.])(?!100v[wh])\d*\.?\d+(?:px|rem|em|ch|ex|lh|rlh|cap|ic|pt|pc|cm|mm|in|vw|vh|vmin|vmax|cqw|cqh|cqi|cqb)(?![\w-])/gi],
+  ["a size", new RegExp(`${start}(?:${measured})-(?!0(?![\\d.]))\\d+(?:\\.\\d+)?(?![\\w%-])`, "g")],
   ["a size", new RegExp(`${start}(?:${spaced})-(\\d+(?:\\.\\d+)?)(?![\\w%/-])`, "g"), "a token"],
   ["a size", /(?<![\w-])(?:width|height|size|gap|top|left|right|bottom|padding|margin|fontSize|font-size)["']?\s*[:=]\s*[{"']*(\d+(?:\.\d+)?)(?![\w%.])/g, "a token"],
   ["a duration", /(?<![\w#.])\d*\.?\d+m?s(?![\w-])/g],

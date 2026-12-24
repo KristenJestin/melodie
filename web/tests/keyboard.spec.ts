@@ -1,0 +1,84 @@
+import type { Page } from "@playwright/test"
+import { expect, shown, test } from "./page"
+
+const focused = (page: Page) =>
+  page.evaluate(() => {
+    const one = document.activeElement as HTMLElement
+    // The focus of a slider is on the range inside its thumb, and drawn on the thumb.
+    const drawn = getComputedStyle(one.closest<HTMLElement>("[data-slot=slider-thumb]") ?? one)
+    return { name: one.getAttribute("aria-label") ?? one.innerText ?? "", ring: drawn.outlineStyle === "solid" && drawn.outlineWidth === "2px", color: drawn.outlineColor }
+  })
+
+test("the keyboard alone reaches everything, and the focus is seen", async ({ page }) => {
+  // What can be used, whatever a component does of the Tab key.
+  const expected = await page.locator("main").evaluate((main) => main.querySelectorAll("button:not(:disabled), input:not(:disabled)").length)
+  expect(expected).toBeGreaterThan(40)
+  const pink = await page.evaluate(() => {
+    const probe = document.body.appendChild(document.createElement("i"))
+    probe.style.color = "var(--ring)"
+    const color = getComputedStyle(probe).color
+    probe.remove()
+    return color
+  })
+  const reached = new Set<number>()
+  for (let i = 0; i < expected; i++) {
+    await page.keyboard.press("Tab")
+    const now = await focused(page)
+    expect(now, `the focus on "${now.name}"`).toMatchObject({ ring: true, color: pink })
+    reached.add(await page.evaluate(() => [...document.querySelectorAll("*")].indexOf(document.activeElement!)))
+  }
+  expect(reached.size).toBe(expected)
+})
+
+test("a menu opens, moves and closes with the keyboard, and gives the focus back", async ({ page }) => {
+  const button = shown(page, "Menu").getByRole("button")
+  await button.focus()
+  await page.keyboard.press("Enter")
+  const item = (name: string) => page.getByRole("menuitem", { name })
+  await expect(item("Renommer")).toBeFocused()
+  await page.keyboard.press("ArrowDown")
+  await expect(item("Ajouter à la file")).toBeFocused()
+  await page.keyboard.press("End")
+  await expect(item("Supprimer")).toBeFocused()
+  await page.keyboard.press("Escape")
+  await expect(page.getByRole("menu")).toHaveCount(0)
+  await expect(button).toBeFocused()
+})
+
+test("a dialog keeps the focus inside, and gives it back", async ({ page }) => {
+  const button = shown(page, "Dialog").getByRole("button", { name: "Inviter quelqu’un" })
+  await button.focus()
+  await page.keyboard.press("Enter")
+  const dialog = page.getByRole("dialog")
+  await expect(dialog).toHaveAccessibleName("Inviter quelqu’un")
+  for (let i = 0; i < 8; i++) {
+    expect(await dialog.evaluate((one) => one.contains(document.activeElement))).toBe(true)
+    await page.keyboard.press("Tab")
+  }
+  await page.keyboard.press("Escape")
+  await expect(dialog).toHaveCount(0)
+  await expect(button).toBeFocused()
+
+  await page.keyboard.press("Enter")
+  await dialog.getByRole("button", { name: "Annuler" }).press("Enter")
+  await expect(dialog).toHaveCount(0)
+  await expect(button).toBeFocused()
+})
+
+test("the focus shows the name of an icon", async ({ page }) => {
+  await page.getByRole("button", { name: "Annuler" }).first().focus()
+  await shown(page, "Tooltip").getByRole("button").first().focus()
+  await page.keyboard.press("Shift+Tab")
+  await page.keyboard.press("Tab")
+  await expect(page.getByRole("tooltip")).toHaveText("Ajouter aux favoris")
+  await page.keyboard.press("Space")
+  await expect(shown(page, "Tooltip").getByRole("button").first()).toHaveAttribute("aria-pressed", "true")
+})
+
+test("a slider moves with the arrows, and says a time", async ({ page }) => {
+  const slider = page.getByRole("slider", { name: "Position dans le morceau" })
+  await slider.focus()
+  await expect(slider).toHaveAttribute("aria-valuetext", "1:32")
+  await page.keyboard.press("ArrowRight")
+  await expect(slider).toHaveAttribute("aria-valuetext", "1:33")
+})

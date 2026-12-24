@@ -16,7 +16,7 @@ for (const { state, t, p, spans, points } of moments) {
     expect(line.spans).toHaveLength(spans.length)
     line.spans.forEach((span, i) => span.forEach((value, n) => {
       if (typeof value === "string") expect(value).toBe(spans[i][n])
-      else expect(Math.abs(value - Number(spans[i][n]))).toBeLessThanOrEqual(0.01)
+      else expect(Math.abs(value! - Number(spans[i][n]))).toBeLessThanOrEqual(0.01)
     }))
   })
 }

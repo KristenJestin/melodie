@@ -7,14 +7,15 @@ components, native to it, with the same names and the same behaviour.
 
 | What | Where |
 |---|---|
-| Values: colours (light and dark), type sizes, spacing, radii, durations, curves | one file, `design/tokens.json`; `node design/tokens.mjs` writes `web/src/tokens.css` from it (the Rust and the Kotlin come with the screens that need them), and CI fails when a written file is out of date |
-| Web components | `web/`, on Solid UI and UI SDK |
+| Values: colours (light and dark), type sizes, spacing, radii, durations, curves | one file, `design/tokens.json`; `node design/tokens.mjs` writes `web/src/tokens.css` from it, and `web/src/theme.css`, their names in Tailwind (the Rust and the Kotlin come with the screens that need them), and CI fails when a written file is out of date |
+| The numbers of the mark, logo and loader | `design/poses.json`: the drawing of each surface gives the same ones, within 0.01 |
+| Web components | `web/src/components/`, on Solid UI and UI SDK; the page that shows them, `web/components.html`, is not in the application |
 | Desktop components | [gpui-design-system](https://github.com/KristenJestin/gpui-design-system), with Mélodie's theme |
 | Android components | `android/`, one module for the components, on Compose |
 | The reference of the web look | the branch `design/web-prototype`: accepted, frozen, never deleted |
 
 A generated file is never edited by hand. **No value is written in a screen**: a colour, a size or a duration
-that is not a token is a defect.
+that is not a token is a defect. On the web `npm run values` finds them, and CI runs it.
 
 **A text colour says in `design/tokens.json` which grounds it is written on** (`text-on`), and CI refuses a pair
 under 4.5:1. The colour of thin things says it too (`line-on`), at 3:1. A screen that uses one on another ground
@@ -53,7 +54,10 @@ adds that ground there first.
   list: a progress bar or a waveform also gives the position another way, the elapsed time or the thumb.
 - Hairlines and framed bands. No nested cards, no blur.
 - Status colours always come with an icon or a word.
-- Keyboard everywhere, a visible focus, a tooltip on every icon, readable at 200 % text.
+- Keyboard everywhere, a visible focus (one line of `ring`, a little away from the component: the same everywhere), a
+  tooltip on every icon, readable at 200 % text.
+- **The logo and the loading are one component**, the mark: at rest, waiting, progress, playing, done, server lost. No
+  loading shows under 400 ms, and a word always comes with a state.
 
 ## Motion
 

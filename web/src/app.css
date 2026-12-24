@@ -6,6 +6,7 @@
 @import "./tokens.css";
 @import "./theme.css";
 @import "./motion.css";
+@import "./page.css";
 
 @custom-variant dark (&:is(.dark *));
 
@@ -47,6 +48,20 @@
   }
   /* The one focus of every component. */
   :focus-visible {
+    outline: var(--space-2) solid var(--ring);
+    outline-offset: var(--space-2);
+  }
+}
+
+/* The thumb of a slider: a halo under the pointer and while it is dragged. The focus is on the range inside it. */
+@utility halo {
+  transition: box-shadow var(--duration-answer) var(--ease-out);
+
+  &:hover,
+  &[data-dragging] {
+    box-shadow: 0 0 0 var(--space-3) var(--halo);
+  }
+  &:has(:focus-visible) {
     outline: var(--space-2) solid var(--ring);
     outline-offset: var(--space-2);
   }

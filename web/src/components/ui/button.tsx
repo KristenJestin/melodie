@@ -6,12 +6,12 @@ import { merge, omit } from "solid-js"
 import { cn } from "~/lib/cn"
 
 const buttonVariants = cva(
-  "group/button inline-flex shrink-0 items-center justify-center border border-transparent bg-clip-padding text-body font-medium whitespace-nowrap transition-[color,background-color,border-color] duration-hover ease-out select-none motion-safe:active:not-aria-[haspopup]:not-data-pending:translate-y-px disabled:pointer-events-none disabled:opacity-50 data-disabled:opacity-50",
+  "group/button inline-flex shrink-0 items-center justify-center border border-transparent bg-clip-padding text-[13px] font-medium whitespace-nowrap transition-[color,background-color,border-color] duration-150 ease-out select-none motion-safe:active:not-aria-[haspopup]:not-data-pending:translate-y-px disabled:pointer-events-none disabled:opacity-50 data-disabled:opacity-50",
   {
     variants: {
       variant: {
         // The pink one: one per page, its main action.
-        primary: "bg-primary text-primary-foreground hover:bg-primary-hover",
+        primary: "bg-[#fb749f] text-primary-foreground hover:bg-primary-hover",
         neutral: "border-border bg-control text-foreground hover:bg-control-hover aria-expanded:bg-control-hover dark:border-input",
         ghost: "text-foreground hover:bg-ghost-hover aria-expanded:bg-ghost-hover",
         // Its fill hardly changes, or its text would fall under 4.5:1: the outline says the hover.

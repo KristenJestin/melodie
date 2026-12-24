@@ -1,10 +1,41 @@
+import { Play } from "lucide"
+
+import { Icon } from "~/components/icon"
+import { PageTitle } from "~/components/page-title"
+import { Button } from "~/components/ui/button"
+import { Toaster } from "~/components/ui/toast"
+import { words } from "~/lib/language"
 import { Buttons } from "./buttons"
+import { Covers, Empties, Inputs, Sliders, Tables } from "./contents"
+import { Marks } from "./marks"
+import { Dialogs, Menus, Toasts, Tooltips } from "./popups"
+
+const w = words({
+  fr: { title: "Les composants", text: "Chacun dans tous ses états. Cette page n’est pas dans l’application, et tout ce qu’elle montre est inventé.", play: "Écouter", shuffle: "Aléatoire" },
+  en: { title: "The components", text: "Each of them in all its states. This page is not in the application, and all it shows is invented.", play: "Play", shuffle: "Shuffle" },
+})
 
 export const Page = () => (
-  <main class="h-full overflow-y-auto bg-background">
-    <div class="mx-auto max-w-page px-32 pb-64">
-      <h1 class="pt-36 text-title font-semibold">Mélodie</h1>
-      <Buttons />
-    </div>
-  </main>
+  <>
+    <main class="h-full overflow-y-auto bg-background">
+      <div class="page">
+        <PageTitle title={w.title} text={w.text}>
+          <Button>{w.shuffle}</Button>
+          <Button variant="primary"><Icon of={Play} fill />{w.play}</Button>
+        </PageTitle>
+        <Marks />
+        <Buttons />
+        <Menus />
+        <Dialogs />
+        <Tooltips />
+        <Toasts />
+        <Inputs />
+        <Sliders />
+        <Covers />
+        <Tables />
+        <Empties />
+      </div>
+    </main>
+    <Toaster />
+  </>
 )
