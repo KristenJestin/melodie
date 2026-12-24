@@ -15,11 +15,15 @@ use std::time::Duration;
 use axum::Router;
 use sqlx::PgPool;
 use tokio::net::TcpListener;
+use tokio::sync::oneshot;
 
 use crate::access::SignIn;
 use crate::config::Config;
 use crate::parts::{App, Part};
 
+/// How long the requests under way have to finish at a stop. With the second given to the database and
+/// the one given to the last traces, the server is gone within the 10 s of the protocol.
+const LAST_REQUESTS: Duration = Duration::from_secs(8);
 const LAST_QUERIES: Duration = Duration::from_secs(1);
 
 /// A server that listens, its database up to date.
@@ -88,9 +92,19 @@ impl Server {
 
     /// Answers until `stop`, then takes no new request and lets those under way finish.
     pub async fn serve(self, stop: impl Future<Output = ()> + Send + 'static) {
+        let (stopping, stopped) = oneshot::channel();
+        let serving = axum::serve(self.listener, self.router).with_graceful_shutdown(async move {
+            stop.await;
+            tracing::info!("stopping");
+            let _ = stopping.send(());
+        });
+        let too_long = async {
+            let _ = stopped.await;
+            tokio::time::sleep(LAST_REQUESTS).await;
+        };
         tokio::select! {
-            _ = axum::serve(self.listener, self.router).into_future() => {}
-            () = stop => tracing::info!("stopping"),
+            _ = serving => {}
+            () = too_long => tracing::warn!("requests were still under way after 8 s: they are cut"),
         }
         let _ = tokio::time::timeout(LAST_QUERIES, self.database.close()).await;
         tracing::info!("stopped");

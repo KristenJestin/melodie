@@ -25,7 +25,7 @@ impl Telemetry {
     pub fn start(config: &config::Telemetry) -> Telemetry {
         let lines = tracing_subscriber::fmt::layer().with_filter(
             Targets::new()
-                .with_default(config.level)
+                .with_default(config.level.min(LevelFilter::WARN))
                 .with_target(SELF, config.level),
         );
         let provider = config.collector.as_ref().map(|collector| {

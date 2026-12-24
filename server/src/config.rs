@@ -65,7 +65,12 @@ struct Variables<'a> {
 
 impl Variables<'_> {
     fn required<T>(&mut self, name: &str, parse: Parse<T>) -> Option<T> {
-        self.optional(name, parse)
+        let before = self.wrong.len();
+        let value = self.optional(name, parse);
+        if value.is_none() && self.wrong.len() == before {
+            self.wrong.push(format!("{name} is missing"));
+        }
+        value
     }
 
     /// An empty variable is one that is not set.
@@ -76,7 +81,7 @@ impl Variables<'_> {
             None => Err("is not text"),
         };
         parsed
-            .map_err(|reason| self.wrong.push(format!("{name} {reason}: {value:?}")))
+            .map_err(|reason| self.wrong.push(format!("{name} {reason}")))
             .ok()
     }
 }

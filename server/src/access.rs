@@ -25,6 +25,8 @@ use uuid::Uuid;
 
 use crate::problem::Problem;
 
+const ADMIN: &str = "/v1/admin/";
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Role {
     Admin,
@@ -92,6 +94,11 @@ impl Rules {
         for (path, operations) in document["paths"].as_object().into_iter().flatten() {
             for (method, operation) in operations.as_object().into_iter().flatten() {
                 if let Some(access) = Access::declared(operation) {
+                    let access = if path.starts_with(ADMIN) {
+                        Access::Admin
+                    } else {
+                        access
+                    };
                     rules.insert((method.to_uppercase(), path.clone()), access);
                 }
             }
@@ -120,9 +127,11 @@ pub struct Gate {
 /// In front of every route: lets in who the route names, with their account.
 pub async fn gate(State(gate): State<Gate>, request: Request, next: Next) -> Response {
     let route = request.extensions().get::<MatchedPath>();
-    let access = route
-        .and_then(|route| gate.rules.access(request.method(), route.as_str()))
-        .unwrap_or(Access::Anyone);
+    let Some(access) = route.and_then(|route| gate.rules.access(request.method(), route.as_str()))
+    else {
+        tracing::error!("this route does not say who may call it: it is refused to everybody");
+        return Problem::UNAUTHORIZED.into_response();
+    };
     if access == Access::Anyone {
         return next.run(request).await;
     }

@@ -59,7 +59,6 @@ pub async fn connect(options: PgConnectOptions) -> Result<PgPool, Error> {
 pub async fn migrate(pool: &PgPool, migrations: Vec<Migration>) -> Result<(), Error> {
     let mut migrator = Migrator::with_migrations(migrations);
     migrator.dangerous_set_table_name(TABLE);
-    migrator.set_locking(false).set_ignore_missing(true);
     // A connection of its own, closed at the end: a failure leaves the lock to nobody.
     let mut connection = pool.acquire().await.map_err(Error::Connect)?.detach();
     let done = migrator.run_direct(None, &mut connection, false).await;

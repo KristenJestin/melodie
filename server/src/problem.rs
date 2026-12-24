@@ -71,6 +71,11 @@ impl Problem {
         Code::TooLarge,
         "This request is larger than 1 MB",
     );
+    pub const INVALID: Problem = Problem::new(
+        StatusCode::BAD_REQUEST,
+        Code::Invalid,
+        "This request cannot be read",
+    );
     pub const UNAVAILABLE: Problem = Problem::new(
         StatusCode::SERVICE_UNAVAILABLE,
         Code::Unavailable,
@@ -100,9 +105,7 @@ impl Problem {
             StatusCode::METHOD_NOT_ALLOWED => Problem::NO_SUCH_METHOD,
             StatusCode::PAYLOAD_TOO_LARGE => Problem::TOO_LARGE,
             StatusCode::SERVICE_UNAVAILABLE => Problem::UNAVAILABLE,
-            status if status.is_client_error() => {
-                Problem::new(status, Code::Invalid, "This request cannot be read")
-            }
+            status if status.is_client_error() => Problem::INVALID,
             _ => Problem::INTERNAL,
         }
     }
