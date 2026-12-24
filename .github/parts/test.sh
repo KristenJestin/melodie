@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The tests of touched.sh and verdict.sh, one per scenario. `verify` runs them before it judges.
+# The tests of touched.sh, verdict.sh and crates.sh, one per scenario. `verify` runs them before it judges.
 #
 #   .github/parts/test.sh
 set -euo pipefail
@@ -29,6 +29,21 @@ judges() {
   needs=$(jq -n --arg parts "$3" --argjson jobs "$4" '{changes: {result: "success", outputs: {parts: $parts}}} + $jobs')
   NEEDS=$needs "$here/verdict.sh" > /dev/null 2>&1 || got=red
   report "$1" "$2" "$got"
+}
+
+# covers <scenario> <green|red> <what the message names, if red> : judges the workspace in $tree
+covers() {
+  local said got=green
+  said=$("$here/crates.sh" "$tree" 2>&1) || got=red
+  if [ "$got" = red ] && [[ $said != *"$3"* ]]; then got="red without naming $3: $said"; fi
+  report "$1" "$2" "$got"
+}
+
+# crate <folder> <name>: an empty crate in $tree
+crate() {
+  mkdir -p "$tree/$1/src"
+  : > "$tree/$1/src/lib.rs"
+  printf '[package]\nname = "%s"\nedition = "2024"\n' "$2" > "$tree/$1/Cargo.toml"
 }
 
 report() {
@@ -73,5 +88,24 @@ judges 'the choice of the parts fails' red "$one" '{"core":{"result":"skipped"},
 judges 'the choice of the parts is empty' red '' '{"core":{"result":"skipped"},"window":{"result":"skipped"}}'
 judges 'a part has its list and verify does not wait for it' red "$one" '{"core":{"result":"success"}}'
 judges 'a part has its job and no list' red '{"core":true}' '{"core":{"result":"success"},"web":{"result":"skipped"}}'
+
+tree=$(mktemp -d)
+trap 'rm -rf "$tree"' EXIT
+mkdir -p "$tree/.github/parts" "$tree/.github/workflows"
+crate core trial-core
+printf '[workspace]\nresolver = "3"\nmembers = ["core"]\n' > "$tree/Cargo.toml"
+echo 'core/' > "$tree/.github/parts/core.paths"
+echo '      - run: cargo test -p trial-core --locked' > "$tree/.github/workflows/core.yml"
+covers 'every crate has its part' green ''
+crate server trial
+printf '[workspace]\nresolver = "3"\nmembers = ["core", "server"]\n' > "$tree/Cargo.toml"
+covers 'a crate is added without its part' red server/
+echo 'server/' > "$tree/.github/parts/all.paths"
+covers 'a crate is only in the list of what touches every part' red server/
+echo 'server/' >> "$tree/.github/parts/core.paths"
+covers 'a crate is in the list of a part whose job does not test it' red server/
+echo 'server/' > "$tree/.github/parts/server.paths"
+echo '      - run: cargo test -p trial --locked' > "$tree/.github/workflows/server.yml"
+covers 'a crate is added with its part' green ''
 
 exit "$failed"
