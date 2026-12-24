@@ -5,10 +5,27 @@ use std::ffi::OsString;
 use std::io::ErrorKind;
 use std::net::SocketAddr;
 
+use axum::http::Uri;
 use sqlx::ConnectOptions;
 use sqlx::postgres::PgConnectOptions;
 use tracing_subscriber::filter::LevelFilter;
 use url::Url;
+
+/// What PostgreSQL programs read. SQLx would take from them what the address does not say, unseen.
+const NOT_READ: [&str; 12] = [
+    "PGHOST",
+    "PGHOSTADDR",
+    "PGPORT",
+    "PGUSER",
+    "PGPASSWORD",
+    "PGDATABASE",
+    "PGOPTIONS",
+    "PGSSLMODE",
+    "PGSSLROOTCERT",
+    "PGSSLCERT",
+    "PGSSLKEY",
+    "PGPASSFILE",
+];
 
 /// No `Debug`: the address of the database holds its password.
 pub struct Config {
@@ -37,6 +54,11 @@ impl Config {
         });
         let address = variables.required("MELODIE_DATABASE_URL", database);
         let password = variables.optional("MELODIE_DATABASE_PASSWORD_FILE", secret);
+        for name in NOT_READ {
+            variables.optional::<()>(name, |_| {
+                Err("is not read: the database is the one of MELODIE_DATABASE_URL, remove it")
+            });
+        }
         let level = variables.optional("MELODIE_LOG", level);
         // The name every OpenTelemetry program knows.
         let collector = variables.optional("OTEL_EXPORTER_OTLP_ENDPOINT", collector);
@@ -44,10 +66,8 @@ impl Config {
         match address {
             Some(address) if variables.wrong.is_empty() => Ok(Config {
                 listen: listen.unwrap_or(SocketAddr::from(([127, 0, 0, 1], 8080))),
-                database: match password {
-                    Some(password) => address.password(&password),
-                    None => address,
-                },
+                // Without a file, an empty one: SQLx would look for it in `~/.pgpass`.
+                database: address.password(password.as_deref().unwrap_or_default()),
                 telemetry: Telemetry {
                     level: level.unwrap_or(LevelFilter::INFO),
                     collector,
@@ -99,6 +119,13 @@ fn database(value: &str) -> Result<PgConnectOptions, &'static str> {
     if url.password().is_some() || url.query_pairs().any(|(key, _)| key == "password") {
         return Err("holds a password: it goes in a file, named by MELODIE_DATABASE_PASSWORD_FILE");
     }
+    const KNOWN: [&str; 5] = ["host", "port", "user", "dbname", "sslmode"];
+    if !url
+        .query_pairs()
+        .all(|(key, _)| KNOWN.contains(&key.as_ref()))
+    {
+        return Err("has a parameter other than host, port, user, dbname and sslmode");
+    }
     PgConnectOptions::from_url(&url).map_err(|_| WRONG)
 }
 
@@ -130,7 +157,9 @@ fn collector(value: &str) -> Result<Url, &'static str> {
     const WRONG: &str = "is not the http:// address of a collector, like http://collector:4318";
     let url = Url::parse(value).map_err(|_| WRONG)?;
     let plain = url.username().is_empty() && url.password().is_none() && url.query().is_none();
-    if url.scheme() == "http" && plain {
+    // The library that sends the traces is stricter on some addresses.
+    let sendable = url.as_str().parse::<Uri>().is_ok();
+    if url.scheme() == "http" && plain && sendable {
         Ok(url)
     } else {
         Err(WRONG)

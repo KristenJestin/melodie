@@ -56,11 +56,13 @@ To come, each with its issue: `protocol/`, `web/`, `android/`.
 ## Commands
 
 ```
-cargo build
+cargo build                             # the desktop; the server is always named, here and below
 npm ci --ignore-scripts                 # once: the tests of the beta's version run semantic-release
-cargo test                              # the desktop; the server is always named:
+cargo test
 cargo test -p melodie-server            # needs initdb and postgres, starts its own
 cargo clippy --all-targets -- -D warnings
+cargo clippy -p melodie-server --all-targets -- -D warnings
+UPDATE_OPENAPI=1 cargo test -p melodie-server --test http openapi   # writes server/openapi.json
 cargo fmt --check
 node design/tokens.mjs                  # after a change of design/tokens.json: writes web/src/tokens.css
 tools/commit-message.sh --range origin/dev..HEAD

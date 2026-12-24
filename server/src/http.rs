@@ -1,13 +1,14 @@
 //! The routes of the parts, put together behind what holds for all of them: the gate, the size of a
 //! request, the form of an error, the log.
 
+use std::any::Any;
 use std::sync::Arc;
 use std::time::Instant;
 
 use axum::Router;
-use axum::body::Body;
+use axum::body::{Body, to_bytes};
 use axum::extract::{MatchedPath, Request};
-use axum::http::header;
+use axum::http::{Method, header};
 use axum::middleware::{Next, from_fn, from_fn_with_state};
 use axum::response::{IntoResponse, Response};
 use http_body_util::Limited;
@@ -57,19 +58,38 @@ pub fn router(app: App, parts: Vec<Part>, sign_in: Arc<dyn SignIn>) -> Router {
         rules: Arc::new(Rules::read(&document)),
         sign_in,
     };
-    routes
+    let routes = routes
         // In front of every route of every part. What comes after it is not a route.
         .layer(from_fn_with_state(guard, gate))
         .fallback(async || Problem::NOT_FOUND)
         .method_not_allowed_fallback(async || Problem::NO_SUCH_METHOD)
-        // The message of the panic goes to the standard error, not to the client.
-        .layer(CatchPanicLayer::custom(|_| {
-            Problem::INTERNAL.into_response()
-        }))
+        .layer(CatchPanicLayer::custom(panicked))
         .layer(from_fn(only_problems))
         .layer(from_fn(limit))
         .layer(from_fn(log))
-        .with_state(app)
+        .with_state(app);
+    // Around the router and not in it: what is in it runs once the route is chosen.
+    Router::new()
+        .fallback_service(routes)
+        .layer(from_fn(head_as_get))
+}
+
+/// A HEAD is the GET of the same address without its body, which is left out on the way back. No route has
+/// a HEAD of its own: one forgotten beside an open GET would follow the rule of that GET.
+async fn head_as_get(mut request: Request, next: Next) -> Response {
+    if request.method() == Method::HEAD {
+        *request.method_mut() = Method::GET;
+    }
+    next.run(request).await
+}
+
+fn panicked(cause: Box<dyn Any + Send>) -> Response {
+    let cause = match cause.downcast_ref::<String>() {
+        Some(cause) => cause,
+        None => *cause.downcast_ref::<&str>().unwrap_or(&"unknown"),
+    };
+    tracing::error!(cause, "a handler panicked");
+    Problem::INTERNAL.into_response()
 }
 
 /// Refuses a request over the limit: at once if it says its size, else as soon as it is read that far.
@@ -94,6 +114,13 @@ async fn only_problems(request: Request, next: Next) -> Response {
     if (status.is_client_error() || status.is_server_error())
         && form.is_none_or(|form| form != problem::CONTENT_TYPE)
     {
+        if status.is_server_error() {
+            // The client is not told: it is here or nowhere.
+            let cause = to_bytes(response.into_body(), 10_000)
+                .await
+                .unwrap_or_default();
+            tracing::error!(cause = %String::from_utf8_lossy(&cause), "a handler failed");
+        }
         return Problem::of(status).into_response();
     }
     response

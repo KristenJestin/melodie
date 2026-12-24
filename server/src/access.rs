@@ -108,12 +108,6 @@ impl Rules {
 
     /// `None`: nobody.
     pub fn access(&self, method: &Method, route: &str) -> Option<Access> {
-        // axum answers a HEAD with the GET of the same address.
-        let method = if method == Method::HEAD {
-            &Method::GET
-        } else {
-            method
-        };
         self.0.get(&(method.to_string(), route.to_owned())).copied()
     }
 }

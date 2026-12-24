@@ -610,17 +610,18 @@ bitrate), never its title, and never the plays, likes or playlists of another ac
 
 | Variable | What | Without it |
 |---|---|---|
-| `MELODIE_DATABASE_URL` | the PostgreSQL database, `postgres://user@host/name`. A password in it is refused | the server does not start |
+| `MELODIE_DATABASE_URL` | the PostgreSQL database, `postgres://user@host/name`. Its parameters are `host`, `port`, `user`, `dbname` and `sslmode`, any other is refused, a password too | the server does not start |
 | `MELODIE_DATABASE_PASSWORD_FILE` | the file that holds the password of the database | no password is given |
 | `MELODIE_LISTEN` | the address and the port to listen on, in plain HTTP, behind the reverse proxy | `127.0.0.1:8080` |
 | `MELODIE_LOG` | `error`, `warn`, `info`, `debug` or `trace`, for the server's own lines; its libraries stay at `warn` | `info` |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | the `http://` address of an OpenTelemetry collector (OTLP over HTTP, without TLS) | no trace leaves the server |
 
-An empty variable counts as absent.
+An empty variable counts as absent. The variables of PostgreSQL programs (`PGHOST`, `PGPASSWORD`…) are refused: they would
+win over the address without a word.
 
 ### Tables
 
-`accounts`, `devices`, `sessions`; `files`, `tracks`, `albums`, `artists`, `credits`, `raw_tags`, `covers`;
+`server` (one row: `history`), `melodie_migrations`; `accounts`, `devices`, `sessions`; `files`, `tracks`, `albums`, `artists`, `credits`, `raw_tags`, `covers`;
 `waveforms`, `genres`, `genre_parents`, `genre_forms`; `mixes`, `mix_rows`, `neighbours`;
 `playlists`, `playlist_rows`, `likes`, `ratings`, `plays`, `images`; `operations`, `changes`; `settings`, `log`, `audit`, `backups`. Each personal
 table carries the account from the first day, even with a single one.
