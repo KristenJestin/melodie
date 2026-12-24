@@ -85,7 +85,7 @@ async fn head_as_get(mut request: Request, next: Next) -> Response {
 
 fn panicked(cause: Box<dyn Any + Send>) -> Response {
     let cause = match cause.downcast_ref::<String>() {
-        Some(cause) => cause,
+        Some(cause) => cause.as_str(),
         None => *cause.downcast_ref::<&str>().unwrap_or(&"unknown"),
     };
     tracing::error!(cause, "a handler panicked");
