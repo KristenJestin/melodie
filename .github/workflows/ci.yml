@@ -42,6 +42,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - run: .github/parts/test.sh
       # The one list of system libraries, shared with the release and beta builds.
       - run: tools/install-build-libraries.sh
       # The tests of tools/beta-version.sh run semantic-release, on temporary repositories.
