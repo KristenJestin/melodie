@@ -2,7 +2,7 @@
 
 This page is the contract between the server and its clients. Nothing here is implemented yet.
 
-**Step** 1 is the server, the web and the computer (milestones 1.1 to 2.0), 2 is the Android application, 3 is
+**Step** 1 is the server, the web and the computer (milestones 2.0 to 2.7), 2 is the Android application, 3 is
 comfort, 4 is speakers and sharing. What is not marked belongs to step 1. Within a step, the milestones say the order.
 
 ## Goal
@@ -627,8 +627,8 @@ table carries the account from the first day, even with a single one.
   only its connection.
 - **New in the player**: repeat, shuffle that can be undone, the previous queue brought back, pause before
   sleep. Repeat and shuffle are also in MPRIS (`LoopStatus`, `Shuffle`).
-- **Subsonic goes away with 2.0.** Until then the server and the web are built beside the 1.x applications, which
-  go on unchanged with their Subsonic server.
+- **Subsonic goes away with 2.7.** Until then the server and the web are built beside the desktop application, which
+  goes on playing from its Subsonic server.
 - **The ids change.** `melodie:` addresses keep their grammar, with the new ids. What only the old copy knew
   (skips) is imported at the switch.
 - **MPRIS follows the shared session**: the play/pause key acts on whatever is playing, phone

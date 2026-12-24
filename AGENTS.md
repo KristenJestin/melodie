@@ -22,8 +22,9 @@ Mélodie is a music product in one repository, written in Rust, with one version
 - **The window** is one more client of the same daemon and the same local copy: closing it never
   stops the music.
 
-**It is gaining** its own server, a web application and an Android one. The 1.x applications go on
-unchanged with their Subsonic server until 2.0.
+**It is gaining** its own server, a web application and an Android one: that product is version 2, one
+minor per milestone. The desktop application of 2.0 to 2.6 still plays from its Subsonic server; it joins
+Mélodie's server in 2.7.
 
 | Page | What it settles |
 |---|---|
@@ -54,6 +55,7 @@ To come, each with its issue: `protocol/`, `server/`, `web/`, `android/`, `desig
 
 ```
 cargo build
+npm ci --ignore-scripts                 # once: the tests of the beta's version run semantic-release
 cargo test
 cargo clippy --all-targets -- -D warnings
 cargo fmt --check
@@ -169,7 +171,7 @@ git config core.hooksPath .githooks     # once per clone: the commit-msg and pre
 
 ## Git and pull requests (non-negotiable)
 
-- **Never commit, merge, rebase, push or force-push on `main` or `dev` directly.** If you are
+- **Never commit, merge, rebase, push or force-push on `main`, `dev` or a `stable/*` line directly.** If you are
   on one of these branches, create a branch first (`feat/<n>-<topic>`, `fix/<n>-<topic>`). The
   `pre-commit` hook refuses it.
 - **Open the pull request as a draft early**: CI is where the code is compiled. A pull request in
@@ -201,15 +203,30 @@ Nobody edits a version: `Cargo.toml` stays at `0.0.0` and the version comes from
   rulesets: squash only into `dev`, merge commit only into `main`. The pull request is titled
   `chore(repo): release` (a `chore` needs no `Closes #n`). `release.yml` runs on `main`:
   semantic-release reads the Angular subjects the merge brings and tags `vX.Y.Z` with its notes
-  (`feat` moves the minor, `fix` and `perf` the patch, a breaking change the major: Mélodie left
-  `0.x` with `1.0.0`, and a `BREAKING CHANGE:` footer in the squash body is what moves the major).
+  (`feat` moves the minor, `fix` and `perf` the patch, a breaking change the major: a
+  `BREAKING CHANGE:` footer in the squash body is what moves it, a `!` in the subject is not read and
+  hides the commit from the release).
   `v0.0.0` was pushed by hand once, on the base commit, so that semantic-release had a tag to
   start from: the run's token cannot create a ref on a commit that holds workflow files. A
   release now follows from the last tag.
   Then the job `build` builds the tag with `MELODIE_VERSION` and attaches
   `melodie-<version>-linux-x86_64.tar.gz` and its `.sha256` to the release.
 - **A beta** (`vX.Y.Z-beta.N`, a pre-release) is published by `beta.yml` at every push to `dev`:
-  the patch after the last release, numbered by the run. Only the newest exists.
+  the version semantic-release would release if `dev` were merged into `main` now, numbered by the run
+  (`tools/beta-version.sh`); the patch after the last release when it would release nothing. Only the
+  newest exists.
+- **After `2.0.0`, one minor per milestone** (2.1, 2.2…), from its `feat` commits. A released version is
+  never replaced: its tag, its notes and its files stay.
+- **An old version is corrected on its own line**, `stable/X.Y`, made only when a fix must reach it:
+  - The maintainer makes `stable/1.0` from the tag `v1.0.1`, protected like `dev` (squash only, the same
+    required checks). A line made from a version older than 2.0.0 first receives, by a `ci(repo)` pull
+    request, today's `.releaserc.json`, `tools/branch-guard.sh` and the workflows `ci.yml` and `release.yml`:
+    GitHub and semantic-release read those of the line.
+  - A fix is a pull request into the line. Its merge runs `release.yml`, which publishes `v1.0.2`, never
+    marked latest and unknown to what `dev` computes. Only `fix` and `perf` go there: semantic-release
+    refuses a `feat`.
+  - It also refuses any release on a line while `main` has released nothing newer: `stable/1.0` can publish
+    once `2.0.0` is out.
 - The programs report it with `--version`; a build without `MELODIE_VERSION` says `0.0.0-dev`.
 - The archive holds `melodie`, `melodie-desktop` and `install.sh` (`tools/package.sh` makes it,
   `dist/install.sh` is the script). The only secret is the run's `GITHUB_TOKEN`; nothing the
@@ -218,7 +235,8 @@ Nobody edits a version: `Cargo.toml` stays at `0.0.0` and the version comes from
   and the two release workflows call it.
 - `commit-messages` does not check the commits of a release (a pull request into `main`, or a push
   to `main`): they were judged as pull requests, and the squash added ` (#n)` to their subjects.
-  The title of the release pull request is still checked.
+  The title of the release pull request is still checked. Nor does it check the creation of a stable
+  line, which starts on such commits.
 
 ## Security and privacy
 

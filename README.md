@@ -10,7 +10,9 @@
 ## What it is
 
 A music player for a [Navidrome](https://www.navidrome.org) server (Subsonic / OpenSubsonic API,
-tried on Navidrome 0.63) on Linux (Wayland), written in Rust.
+tried on Navidrome 0.63) on Linux (Wayland), written in Rust. Version 2 gives it a server of its own,
+milestone by milestone (see [docs/product.md](docs/product.md)); the desktop application described here
+still plays from its Subsonic server until 2.7.
 
 One program plays: a small daemon that holds libmpv, starts on the first `play` and quits after ten
 minutes of silence. Everything else is a client of it: the command line, the window
@@ -83,15 +85,16 @@ No build needed: a release is an archive of the Releases page of this repository
 `melodie-<version>-linux-x86_64.tar.gz` with its `.sha256`, holding `melodie`, `melodie-desktop`,
 `melodie.desktop`, its icon `melodie.svg` and `install.sh`. It is built on Ubuntu 24.04 for Linux x86_64 and needs glibc 2.39 or newer.
 
-- **A release** (`vX.Y.Z`) is made when `dev` is merged into `main`.
+- **A release** (`vX.Y.Z`) is made when `dev` is merged into `main`. An older version may receive fixes
+  of its own (`v1.0.2` after `v2.0.0`); the one marked latest is the newest of the product.
 - **The beta** (`vX.Y.Z-beta.N`, marked pre-release) is made at every push to `dev`, and only the
-  newest one exists. It is the patch after the last release, so it is newer than it.
+  newest one exists. It bears the version the next release would have today, so it is newer than the last one.
 
 The system must provide **libmpv** (`libmpv2` on Ubuntu, `mpv` on Arch) and a Secret Service
 (GNOME Keyring, KeePassXC…) for the login. The window links libxkbcommon (with its X11 part) and loads Wayland or X11 and a Vulkan driver when it
 starts: a desktop has them.
 
-In an empty folder, with `<tag>` the release (`v0.1.0`) or the beta (`v0.1.1-beta.21`) shown on the
+In an empty folder, with `<tag>` the release (`v1.0.1`) or the beta (`v2.0.0-beta.21`) shown on the
 Releases page:
 
 ```
@@ -123,6 +126,7 @@ and the keyring entry (`service=melodie`) are yours to delete or keep.
 
 ```
 cargo build            # libmpv (libmpv-dev, mpv) is needed to build and to play
+npm ci --ignore-scripts   # once, before the tests: they run semantic-release for the version of a beta
 cargo test
 ```
 
