@@ -385,55 +385,127 @@ fn install_tells_about_libmpv_when_the_new_melodie_cannot_start() {
     assert!(prefix.join("bin/melodie-desktop").is_file());
 }
 
-/// A repository holding `tags`, one commit each, for `tools/beta-version.sh` to read.
-fn beta_version(tags: &[&str], run_number: &str) -> Output {
+fn git(repo: &Path, args: &[&str]) {
+    run(Command::new("git")
+        .args(["-c", "user.name=t", "-c", "user.email=t@example.invalid"])
+        .args(["-c", "tag.gpgSign=false", "-c", "commit.gpgSign=false"])
+        .args(args)
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_SYSTEM", "/dev/null")
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_WORK_TREE")
+        .env_remove("GIT_INDEX_FILE")
+        .current_dir(repo));
+}
+
+/// A repository as a push to `dev` finds it: each of `releases` is a merge of `dev` into `main`,
+/// tagged there and never on `dev`; `since` are the messages of what `dev` received after them.
+fn dev_after(releases: &[&str], since: &[&str]) -> tempfile::TempDir {
     let repo = tempfile::tempdir().unwrap();
-    let git = |args: &[&str]| {
-        run(Command::new("git")
-            .args(["-c", "user.name=t", "-c", "user.email=t@example.invalid"])
-            .args(["-c", "tag.gpgSign=false", "-c", "commit.gpgSign=false"])
-            .args(args)
-            .env("GIT_CONFIG_GLOBAL", "/dev/null")
-            .env("GIT_CONFIG_SYSTEM", "/dev/null")
-            .env_remove("GIT_DIR")
-            .env_remove("GIT_WORK_TREE")
-            .env_remove("GIT_INDEX_FILE")
-            .current_dir(repo.path()))
-    };
-    git(&["init", "-q"]);
-    for tag in tags {
-        git(&["commit", "-q", "--allow-empty", "-m", tag]);
+    let git = |args: &[&str]| git(repo.path(), args);
+    git(&["init", "-q", "-b", "dev"]);
+    fs::copy(
+        root().join(".releaserc.json"),
+        repo.path().join(".releaserc.json"),
+    )
+    .unwrap();
+    git(&["add", ".releaserc.json"]);
+    git(&["commit", "-q", "-m", "chore(repo): start"]);
+    git(&["branch", "main"]);
+    for tag in releases {
+        git(&["commit", "-q", "--allow-empty", "-m", "feat(repo): more"]);
+        git(&["checkout", "-q", "main"]);
+        git(&["merge", "-q", "--no-ff", "-m", "Merge dev", "dev"]);
         git(&["tag", tag]);
+        git(&["checkout", "-q", "dev"]);
     }
+    git(&["update-ref", "refs/remotes/origin/main", "main"]);
+    for message in since {
+        git(&["commit", "-q", "--allow-empty", "-m", message]);
+    }
+    repo
+}
+
+fn beta_version(repo: &Path, run_number: &str) -> Output {
     Command::new(root().join("tools/beta-version.sh"))
         .arg(run_number)
         .env_remove("GIT_DIR")
         .env_remove("GIT_WORK_TREE")
         .env_remove("GIT_INDEX_FILE")
-        .current_dir(repo.path())
+        .current_dir(repo)
         .output()
         .unwrap()
 }
 
+/// What the beta of run 21 is called in `repo`.
+fn announced(repo: &Path) -> String {
+    let output = beta_version(repo, "21");
+    let errors = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{errors}");
+    String::from_utf8(output.stdout).unwrap().trim().to_string()
+}
+
 #[test]
-fn a_beta_is_the_patch_after_the_last_release_numbered_by_the_run() {
-    let said = |tags: &[&str]| {
-        let output = beta_version(tags, "21");
-        assert!(output.status.success());
-        String::from_utf8(output.stdout).unwrap()
-    };
-    assert_eq!(said(&[]), "0.0.1-beta.21\n");
-    assert_eq!(said(&["v0.1.0"]), "0.1.1-beta.21\n");
-    // Sorted as versions, not as text; an older beta never counts as a release.
-    assert_eq!(
-        said(&["v0.9.0", "v0.10.0", "v0.10.1-beta.4"]),
-        "0.10.1-beta.21\n"
-    );
+fn after_1_0_1_a_breaking_change_on_dev_makes_the_beta_2_0_0() {
+    let breaking = "ci(repo): a new product\n\nWhy.\n\nBREAKING CHANGE: it has its own server.";
+    let repo = dev_after(&["v1.0.0", "v1.0.1"], &["fix(cli): a", breaking]);
+    assert_eq!(announced(repo.path()), "2.0.0-beta.21");
+}
+
+#[test]
+fn after_2_0_0_a_feature_on_dev_makes_the_beta_2_1_0() {
+    let repo = dev_after(&["v1.0.1", "v2.0.0"], &["feat(web): a", "fix(web): b"]);
+    assert_eq!(announced(repo.path()), "2.1.0-beta.21");
+}
+
+#[test]
+fn after_2_0_0_a_fix_alone_on_dev_makes_the_beta_2_0_1() {
+    let repo = dev_after(&["v1.0.1", "v2.0.0"], &["fix(web): b", "docs(repo): c"]);
+    assert_eq!(announced(repo.path()), "2.0.1-beta.21");
+}
+
+/// semantic-release would release nothing, and the beta still sorts after the last release. The
+/// tags are sorted as versions, not as text, and an older beta never counts as a release.
+#[test]
+fn with_nothing_to_release_the_beta_is_the_patch_after_the_last_release() {
+    let repo = dev_after(&["v0.9.0", "v0.10.0"], &["docs(repo): a"]);
+    git(repo.path(), &["tag", "v0.10.1-beta.4"]);
+    assert_eq!(announced(repo.path()), "0.10.1-beta.21");
+}
+
+#[test]
+fn a_fix_released_on_its_own_line_never_changes_the_beta_of_dev() {
+    let repo = dev_after(&["v1.0.1", "v2.0.0", "v2.1.0"], &["feat(web): a"]);
+    let git = |args: &[&str]| git(repo.path(), args);
+    git(&["checkout", "-q", "-b", "stable/2.0", "v2.0.0"]);
+    git(&["commit", "-q", "--allow-empty", "-m", "fix(web): old"]);
+    git(&["tag", "v2.0.1"]);
+    git(&["checkout", "-q", "dev"]);
+    assert_eq!(announced(repo.path()), "2.2.0-beta.21");
 }
 
 #[test]
 fn a_beta_needs_the_number_of_a_run() {
+    let repo = dev_after(&[], &[]);
     for bad in ["", "0", "x", "1.5"] {
-        assert_eq!(beta_version(&[], bad).status.code(), Some(2), "{bad:?}");
+        let status = beta_version(repo.path(), bad).status;
+        assert_eq!(status.code(), Some(2), "{bad:?}");
+    }
+}
+
+#[test]
+fn nobody_commits_on_main_dev_or_a_stable_line_directly() {
+    let allowed = |branch: &str| {
+        let guard = Command::new(root().join("tools/branch-guard.sh"))
+            .arg(branch)
+            .output()
+            .unwrap();
+        guard.status.success()
+    };
+    for branch in ["main", "dev", "stable/1.0"] {
+        assert!(!allowed(branch), "{branch}");
+    }
+    for branch in ["fix/12-stable", "feat/3-dev"] {
+        assert!(allowed(branch), "{branch}");
     }
 }
