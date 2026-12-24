@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 use std::pin::pin;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use apalis::prelude::*;
@@ -10,7 +10,7 @@ use apalis_postgres::PostgresStorage;
 use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
 use tokio::runtime::Handle;
-use tokio::sync::{Semaphore, watch};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore, watch};
 use tokio::task::JoinSet;
 use tracing::{Instrument, Span};
 use uuid::Uuid;
@@ -33,8 +33,10 @@ struct Context {
     app: App,
     kinds: Arc<HashMap<&'static str, Kind>>,
     stop: watch::Receiver<bool>,
-    /// A place for each job at once, held while it works.
-    places: Semaphore,
+    /// A place for each job at once, held until the end of its batch, even when its worker is gone.
+    places: Arc<Semaphore>,
+    /// The jobs a stop interrupted between two batches, with the tries they had before this one.
+    stopped: Mutex<HashMap<String, usize>>,
 }
 
 pub(crate) struct Runner {
@@ -67,7 +69,8 @@ impl Runner {
                     app: app.clone(),
                     kinds: kinds.clone(),
                     stop: stop.clone(),
-                    places: Semaphore::new(queue.at_once() as usize),
+                    places: Arc::new(Semaphore::new(queue.at_once() as usize)),
+                    stopped: Mutex::default(),
                 });
                 queues.spawn(run_queue(queue, context));
             }
@@ -87,7 +90,7 @@ impl Runner {
 
 async fn run_queue(queue: Queue, context: Arc<Context>) {
     let mut stop = context.stop.clone();
-    loop {
+    while !*context.stop.borrow() {
         // A name of its own each time: apalis refuses the one of a worker that may still be alive.
         let worker = WorkerContext::new(&format!("{}-{}", queue.name(), Uuid::now_v7()));
         let storage = PostgresStorage::new(&context.app.database).with_config(
@@ -115,16 +118,8 @@ async fn run_queue(queue: Queue, context: Arc<Context>) {
         };
         if stopping {
             let _ = worker.stop();
-            let last_batches = async {
-                tokio::select! {
-                    _ = &mut running => {}
-                    // Every job has finished its batch. The one that also finished its work says so.
-                    _ = context.places.acquire_many(queue.at_once()) => {
-                        let _ = tokio::time::timeout(LAST_WORDS, &mut running).await;
-                    }
-                }
-            };
-            if tokio::time::timeout(LAST_BATCHES, last_batches)
+            // It ends once each job has finished its batch and what became of them is written.
+            if tokio::time::timeout(LAST_BATCHES, &mut running)
                 .await
                 .is_err()
             {
@@ -133,8 +128,14 @@ async fn run_queue(queue: Queue, context: Arc<Context>) {
                     "a batch was still under way after 7 s: it is cut"
                 );
             }
+        } else {
+            // The batches under way outlive their worker: their jobs must not run beside them.
+            tokio::select! {
+                _ = context.places.acquire_many(queue.at_once()) => {}
+                _ = stop.wait_for(|stop| *stop) => {}
+            }
         }
-        let released = release(&context.app.database, worker.name());
+        let released = release(&context, worker.name());
         match tokio::time::timeout(LAST_WORDS, released).await {
             Ok(Ok(())) => {}
             // They are taken back all the same, after the missed heartbeats.
@@ -150,13 +151,28 @@ async fn run_queue(queue: Queue, context: Arc<Context>) {
 
 /// Gives back the jobs this worker leaves unfinished: the next start takes them at once, and the stop
 /// does not count as a failure.
-async fn release(database: &PgPool, worker: &str) -> Result<(), sqlx::Error> {
+async fn release(context: &Context, worker: &str) -> Result<(), sqlx::Error> {
+    let (stopped, tries): (Vec<String>, Vec<i32>) = {
+        let stopped = context.stopped.lock().expect("nothing panics with it");
+        stopped
+            .iter()
+            .map(|(id, tries)| (id.clone(), *tries as i32))
+            .unzip()
+    };
     sqlx::query(
-        "update apalis.jobs set status = 'Pending', lock_by = null, lock_at = null
-         where lock_by = $1 and status in ('Queued', 'Running')",
+        "update apalis.jobs jobs
+         set status = 'Pending', lock_by = null, lock_at = null, done_at = null,
+             attempts = coalesce(
+                 (select tries from unnest($2::text[], $3::integer[]) as stopped (job, tries)
+                  where stopped.job = jobs.id),
+                 jobs.attempts)
+         where lock_by = $1
+           and (status in ('Queued', 'Running') or status = 'Failed' and id = any($2))",
     )
     .bind(worker)
-    .execute(database)
+    .bind(stopped)
+    .bind(tries)
+    .execute(&context.app.database)
     .await?;
     Ok(())
 }
@@ -185,14 +201,14 @@ async fn run_job(
         attempt,
         batches = tracing::field::Empty,
     );
-    let place = context.places.acquire().await?;
+    let place = Arc::new(context.places.clone().acquire_owned().await?);
     let started = Instant::now();
     let retries = context
         .kinds
         .get(kept.name.as_str())
-        .map(|kind| kind.retries);
+        .map_or(&[][..], |kind| kind.retries);
     async {
-        let ended = work(&context, &id, kept).await;
+        let ended = work(&context, &id, attempt, kept, &place).await;
         let ms = started.elapsed().as_millis() as u64;
         match ended {
             Ok(End::Done) => {
@@ -205,18 +221,21 @@ async fn run_job(
             }
             Ok(End::Stopped) => {
                 tracing::info!(ms, "stopped with the server");
-                drop(place);
-                // No answer would be true, and apalis would count it. `release` gives the job back.
-                std::future::pending().await
+                // An answer, so that the worker ends and writes those of the other jobs. apalis takes it
+                // for a failure: `release` puts that right.
+                let mut stopped = context.stopped.lock().expect("nothing panics with it");
+                stopped.entry(id.clone()).or_insert(attempt - 1);
+                Err("stopped with the server".into())
             }
             Err(failure) => {
                 tracing::warn!(ms, reason = failure.reason, cause = failure.cause, "failed");
-                if let Err(error) = explain(&context.app.database, &id, failure.reason).await {
+                let explained = explain(&context.app.database, &id, failure.reason).await;
+                let cancelled = explained.unwrap_or_else(|error| {
                     tracing::warn!(%error, "the reason is not kept");
-                }
-                let wait = retries.and_then(|retries| retries.get(attempt.saturating_sub(1)));
-                Err(match wait {
-                    Some(wait) if !failure.for_good => {
+                    false
+                });
+                Err(match retries.get(attempt - 1) {
+                    Some(wait) if !failure.for_good && !cancelled => {
                         RetryAfterError::new(failure.reason, *wait).into()
                     }
                     _ => AbortError::new(failure.reason).into(),
@@ -228,7 +247,13 @@ async fn run_job(
     .await
 }
 
-async fn work(context: &Context, id: &str, kept: Kept) -> Result<End, Failure> {
+async fn work(
+    context: &Context,
+    id: &str,
+    attempt: usize,
+    kept: Kept,
+    place: &Arc<OwnedSemaphorePermit>,
+) -> Result<End, Failure> {
     let kind = context.kinds.get(kept.name.as_str()).ok_or_else(|| {
         Failure::new(
             "This version of the server does not know this job: cancel it.",
@@ -236,10 +261,20 @@ async fn work(context: &Context, id: &str, kept: Kept) -> Result<End, Failure> {
         )
         .for_good()
     })?;
+    // The death of the server is a try that apalis counts and does not limit: a job that kills it would
+    // do so for ever.
+    if attempt > kind.retries.len() + 1 {
+        return Err(Failure::new(
+            "The server stopped in the middle of this job's last try: look at its log and at its memory, then try again.",
+            "no try left",
+        )
+        .for_good());
+    }
     let mut job = (kind.read)(kept.job).map_err(|error| {
         Failure::new(
             "This version of the server cannot read this job: cancel it and ask for it again.",
-            error,
+            // Not the error itself: it quotes what the job was asked for.
+            format!("{:?} error", error.classify()),
         )
         .for_good()
     })?;
@@ -253,7 +288,7 @@ async fn work(context: &Context, id: &str, kept: Kept) -> Result<End, Failure> {
             return Ok(End::Cancelled);
         }
         let result;
-        (job, result) = run_batch(job, &context.app).await?;
+        (job, result) = run_batch(job, &context.app, place.clone()).await?;
         batches += 1;
         Span::current().record("batches", batches);
         match result? {
@@ -268,9 +303,11 @@ async fn work(context: &Context, id: &str, kept: Kept) -> Result<End, Failure> {
 async fn run_batch(
     mut job: Box<dyn Batches>,
     app: &App,
+    place: Arc<OwnedSemaphorePermit>,
 ) -> Result<(Box<dyn Batches>, Result<Batch, Failure>), Failure> {
     let (app, span, runtime) = (app.clone(), Span::current(), Handle::current());
     let batch = tokio::task::spawn_blocking(move || {
+        let _place = place;
         let result = runtime.block_on(job.batch(&app).instrument(span));
         (job, result)
     });
@@ -307,14 +344,14 @@ async fn progress(
     Ok(())
 }
 
-async fn explain(database: &PgPool, id: &str, reason: &str) -> Result<(), sqlx::Error> {
-    sqlx::query(
+/// Keeps the reason, and says whether the job was cancelled meanwhile.
+async fn explain(database: &PgPool, id: &str, reason: &str) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar(
         "insert into job_notes (job, reason) values ($1, $2)
-         on conflict (job) do update set reason = excluded.reason",
+         on conflict (job) do update set reason = excluded.reason returning cancelled",
     )
     .bind(id)
     .bind(reason)
-    .execute(database)
-    .await?;
-    Ok(())
+    .fetch_one(database)
+    .await
 }

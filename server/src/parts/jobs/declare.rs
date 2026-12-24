@@ -67,6 +67,8 @@ pub trait Job: Serialize + DeserializeOwned + Send + 'static {
     /// Inside its queue, the greater goes first. Between equals, the oldest.
     const PRIORITY: u16 = 0;
     /// How long to wait after each failure. After the last one, the job is given up.
+    /// The death of the server in the middle of the job is a failure too: without a retry, the job does
+    /// not go on after it.
     const RETRIES: &'static [Duration] = &[
         MINUTE,
         MINUTE.saturating_mul(5),

@@ -245,7 +245,8 @@ a better method is a version number to raise. The queue never holds one job per 
   broken file cannot take the server down. **Listening goes first**: a track asked for now is made at
   once, outside the queue, and `heavy` waits.
 - A job whose server died is taken back after the heartbeat delay: 15 s after the last sign of life, a sign
-  being given every 5 s. Every job can therefore run twice without harm, and that death counts as a try.
+  being given every 5 s. Every job can therefore run twice without harm, and that death counts as a try:
+  a job that kills the server each time is given up after its last one.
 - On stop, the server finishes the current batch of each job, for 7 s at most, and gives the job back: the
   next start goes on at once, and it does not count as a try. A longer batch is cut, and done again.
 - `GET /v1/admin/jobs` lists the jobs `running`, `waiting` (for their turn or their next try) and `given_up`,
