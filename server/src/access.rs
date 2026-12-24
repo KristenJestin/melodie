@@ -91,7 +91,7 @@ impl Rules {
         let mut rules = HashMap::new();
         for (path, operations) in document["paths"].as_object().into_iter().flatten() {
             for (method, operation) in operations.as_object().into_iter().flatten() {
-                if let access = Access::declared(operation) {
+                if let Some(access) = Access::declared(operation) {
                     rules.insert((method.to_uppercase(), path.clone()), access);
                 }
             }
@@ -120,7 +120,7 @@ pub struct Gate {
 /// In front of every route: lets in who the route names, with their account.
 pub async fn gate(State(gate): State<Gate>, request: Request, next: Next) -> Response {
     let route = request.extensions().get::<MatchedPath>();
-    let Some(access) = route
+    let access = route
         .and_then(|route| gate.rules.access(request.method(), route.as_str()))
         .unwrap_or(Access::Anyone);
     if access == Access::Anyone {
