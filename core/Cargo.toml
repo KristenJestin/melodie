@@ -7,6 +7,10 @@ license.workspace = true
 publish.workspace = true
 
 [features]
+default = ["keyring"]
+# The keyring of a Linux desktop (Secret Service), where the token is kept. Android has none: the
+# crate of `android/` builds the core without it.
+keyring = ["dep:secret-service"]
 # The fake local server of the tests, for the tests of the crates built on this one.
 fake = []
 
@@ -15,7 +19,7 @@ anyhow = "1"
 getrandom = "0.3"
 md5 = "0.7"
 rusqlite = { version = "0.37", features = ["bundled"] }
-secret-service = { version = "5", default-features = false, features = ["rt-async-io-crypto-rust"] }
+secret-service = { version = "5", default-features = false, features = ["rt-async-io-crypto-rust"], optional = true }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 toml = "0.8"

@@ -669,8 +669,8 @@ table carries the account from the first day, even with a single one.
   service has its place. The
   screens are Kotlin (Compose), the sound is Media3, and UniFFI joins them. Written twice, the merge
   rules would end up different.
-- To prove first, before any screen: `melodie-core` built for Android. Its `secret-service`
-  dependency is Linux only and must go behind a feature.
+- Proven before any screen, on an emulator: `melodie-core` builds for Android and runs there
+  ([android-trial.md](android-trial.md)). Its `secret-service` dependency is behind a feature, off there.
 
 ## Tests
 

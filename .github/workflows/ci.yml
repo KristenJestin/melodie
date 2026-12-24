@@ -98,6 +98,10 @@ jobs:
   # web
 
   # android
+  android:
+    needs: changes
+    if: fromJSON(needs.changes.outputs.parts).android
+    uses: ./.github/workflows/android.yml
 
   # design
   design:
@@ -122,6 +126,7 @@ jobs:
       # web
 
       # android
+      - android
 
       # design
       - design

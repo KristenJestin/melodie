@@ -48,12 +48,13 @@ repository; nothing of it lives here.
 | `core/` | the local copy, sync, search, mixes, playlists, the socket's messages; shared by every application | `melodie-core` |
 | `desktop/player/` | the daemon and the command line, the program `melodie` | `melodie-desktop-player` |
 | `desktop/window/` | the window (GPUI) | `melodie-desktop` |
+| `android/` | a trial: the core called from Kotlin ([docs/android-trial.md](docs/android-trial.md)); its crate is built when it is named, never by a bare `cargo build` | `melodie-android` |
 | `server/` | the server: one module per part in `server/src/parts/`, with its routes and its migrations; `openapi.json` is generated | `melodie-server` |
 | `design/` | the values of the look, and the script that writes them for each surface | |
 | `docs/` | the pages above | |
 | `tools/`, `dist/`, `.github/` | checks, packaging, install, CI | |
 
-To come, each with its issue: `protocol/`, `web/`, `android/`.
+To come, each with its issue: `protocol/`, `web/`.
 
 ## Commands
 
