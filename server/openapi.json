@@ -59,6 +59,73 @@
         ],
         "type": "object"
       },
+      "JobState": {
+        "enum": [
+          "running",
+          "waiting",
+          "given_up"
+        ],
+        "type": "string"
+      },
+      "ListedJob": {
+        "properties": {
+          "attempts": {
+            "description": "How many times it was started, the present one left out.",
+            "format": "int32",
+            "type": "integer"
+          },
+          "done": {
+            "description": "How far it is, counted in what the job works on.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "next_try": {
+            "description": "When it is tried again, in milliseconds since 1970. Null when it does not wait for a time.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "queue": {
+            "type": "string"
+          },
+          "reason": {
+            "description": "Why it failed the last time, in a sentence for a person.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "state": {
+            "$ref": "#/components/schemas/JobState"
+          },
+          "total": {
+            "description": "Null when the job does not know.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "queue",
+          "state",
+          "done",
+          "attempts"
+        ],
+        "type": "object"
+      },
       "Login": {
         "properties": {
           "client_id": {
@@ -147,6 +214,112 @@
           {}
         ],
         "summary": "Able to answer: the database does."
+      }
+    },
+    "/v1/admin/jobs": {
+      "get": {
+        "operationId": "list",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/ListedJob"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "The jobs"
+          }
+        },
+        "security": [
+          {
+            "account": [
+              "admin"
+            ]
+          }
+        ],
+        "summary": "The jobs that run, wait or were given up."
+      }
+    },
+    "/v1/admin/jobs/{id}/cancel": {
+      "post": {
+        "operationId": "cancel",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "It is cancelled, or will be after its current batch"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No job with this id runs, waits or is given up"
+          }
+        },
+        "security": [
+          {
+            "account": [
+              "admin"
+            ]
+          }
+        ],
+        "summary": "Cancels a job: at once when it waits, after its current batch when it runs. One given up leaves the\nlist."
+      }
+    },
+    "/v1/admin/jobs/{id}/retry": {
+      "post": {
+        "operationId": "retry",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "It is tried again"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No job with this id is given up or waits"
+          }
+        },
+        "security": [
+          {
+            "account": [
+              "admin"
+            ]
+          }
+        ],
+        "summary": "Tries a job again now, with all its tries: one given up, or one that waits."
       }
     },
     "/v1/info": {

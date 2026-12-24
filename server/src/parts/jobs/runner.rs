@@ -9,6 +9,7 @@ use apalis::prelude::*;
 use apalis_postgres::PostgresStorage;
 use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
+use tokio::runtime::Handle;
 use tokio::sync::{Semaphore, watch};
 use tokio::task::JoinSet;
 use tracing::{Instrument, Span};
@@ -19,7 +20,7 @@ use crate::parts::App;
 
 /// A server that died is seen as such once it missed this many: its jobs are then taken back.
 const HEARTBEAT: Duration = Duration::from_secs(5);
-const MISSED_HEARTBEATS: usize = 60;
+const MISSED_HEARTBEATS: usize = 3;
 /// How often a queue looks for a job.
 const LOOK: Duration = Duration::from_secs(1);
 /// How long the batches under way have to finish at a stop, and then what is written of them. Together,
@@ -150,10 +151,13 @@ async fn run_queue(queue: Queue, context: Arc<Context>) {
 /// Gives back the jobs this worker leaves unfinished: the next start takes them at once, and the stop
 /// does not count as a failure.
 async fn release(database: &PgPool, worker: &str) -> Result<(), sqlx::Error> {
-    sqlx::query("select $1::text")
-        .bind(worker)
-        .execute(database)
-        .await?;
+    sqlx::query(
+        "update apalis.jobs set status = 'Pending', lock_by = null, lock_at = null
+         where lock_by = $1 and status in ('Queued', 'Running')",
+    )
+    .bind(worker)
+    .execute(database)
+    .await?;
     Ok(())
 }
 
@@ -212,8 +216,10 @@ async fn run_job(
                 }
                 let wait = retries.and_then(|retries| retries.get(attempt.saturating_sub(1)));
                 Err(match wait {
-                    Some(_) if failure.for_good => AbortError::new(failure.reason).into(),
-                    _ => failure.reason.into(),
+                    Some(wait) if !failure.for_good => {
+                        RetryAfterError::new(failure.reason, *wait).into()
+                    }
+                    _ => AbortError::new(failure.reason).into(),
                 })
             }
         }
@@ -257,12 +263,23 @@ async fn work(context: &Context, id: &str, kept: Kept) -> Result<End, Failure> {
     }
 }
 
+/// On a thread of its own: a batch may compute for seconds without awaiting, and the threads of the
+/// runtime are those that answer the requests.
 async fn run_batch(
     mut job: Box<dyn Batches>,
     app: &App,
 ) -> Result<(Box<dyn Batches>, Result<Batch, Failure>), Failure> {
-    let result = job.batch(app).await;
-    Ok((job, result))
+    let (app, span, runtime) = (app.clone(), Span::current(), Handle::current());
+    let batch = tokio::task::spawn_blocking(move || {
+        let result = runtime.block_on(job.batch(&app).instrument(span));
+        (job, result)
+    });
+    batch.await.map_err(|panic| {
+        Failure::new(
+            "The server made a mistake in this job: its log says which, please report it.",
+            panic,
+        )
+    })
 }
 
 async fn cancelled(database: &PgPool, id: &str) -> Result<bool, sqlx::Error> {

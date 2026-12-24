@@ -94,7 +94,7 @@ impl Rules {
         for (path, operations) in document["paths"].as_object().into_iter().flatten() {
             for (method, operation) in operations.as_object().into_iter().flatten() {
                 if let Some(access) = Access::declared(operation) {
-                    let access = if path.starts_with(ADMIN) && access == Access::Anyone {
+                    let access = if path.starts_with(ADMIN) {
                         Access::Admin
                     } else {
                         access

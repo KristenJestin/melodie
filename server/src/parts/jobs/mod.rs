@@ -115,7 +115,7 @@ fn unavailable(error: sqlx::Error) -> Problem {
 #[utoipa::path(
     get,
     path = "/v1/admin/jobs",
-    security(("account" = [])),
+    security(("account" = ["admin"])),
     responses((status = 200, description = "The jobs", body = Vec<ListedJob>))
 )]
 async fn list(State(app): State<App>) -> Result<Json<Vec<ListedJob>>, Problem> {
@@ -134,7 +134,7 @@ async fn list(State(app): State<App>) -> Result<Json<Vec<ListedJob>>, Problem> {
 #[utoipa::path(
     post,
     path = "/v1/admin/jobs/{id}/retry",
-    security(("account" = [])),
+    security(("account" = ["admin"])),
     params(("id" = Uuid, Path)),
     responses(
         (status = 204, description = "It is tried again"),
@@ -169,7 +169,7 @@ async fn retry(State(app): State<App>, Path(id): Path<Uuid>) -> Result<StatusCod
 #[utoipa::path(
     post,
     path = "/v1/admin/jobs/{id}/cancel",
-    security(("account" = [])),
+    security(("account" = ["admin"])),
     params(("id" = Uuid, Path)),
     responses(
         (status = 204, description = "It is cancelled, or will be after its current batch"),

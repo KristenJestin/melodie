@@ -184,14 +184,13 @@ pub async fn push<J: Job>(connection: &mut PgConnection, job: &J) -> Result<Uuid
     let task = TaskBuilder::new(encoded.map_err(|error| sqlx::Error::Encode(Box::new(error)))?)
         .task_id(TaskId::from_ulid(Ulid(id.as_u128())))
         .priority(J::PRIORITY.into())
-        .max_attempts(25)
+        .max_attempts(J::RETRIES.len() + 1)
         .build();
-    apalis_postgres::queries::push_tasks(&mut *connection, J::QUEUE.name(), vec![task])
+    apalis_postgres::queries::push_tasks(connection, J::QUEUE.name(), vec![task])
         .await
         .map_err(|error| match error {
             apalis_postgres::Error::Database(error) => error,
             error => sqlx::Error::Protocol(error.to_string()),
         })?;
-    sqlx::query("commit").execute(connection).await?;
     Ok(id)
 }
