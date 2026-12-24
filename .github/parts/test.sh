@@ -78,7 +78,10 @@ touches 'two parts are both tested' 'player window' desktop/window/src/main.rs d
 touches 'tools/ and dist/ test the player' player tools/package.sh dist/install.sh
 touches 'what semantic-release reads tests the player' player package.json package-lock.json .releaserc.json
 touches 'design/ alone tests the tokens' design design/tokens.json
-touches 'the CSS written from the tokens tests them' design web/src/tokens.css
+touches 'the CSS written from the tokens tests them and the web' 'design web' web/src/tokens.css
+touches 'the theme written from the tokens tests them and the web' 'design web' web/src/theme.css
+touches 'web/ alone tests the web' web web/src/main.tsx web/package-lock.json
+touches 'the numbers of the mark test the web' 'design web' design/poses.json
 touches 'the list of system libraries tests everything' everything tools/install-build-libraries.sh
 touches 'Cargo.lock tests everything' everything Cargo.lock
 touches 'the root Cargo.toml tests everything' everything Cargo.toml

@@ -104,6 +104,10 @@ jobs:
     uses: ./.github/workflows/image.yml
 
   # web
+  web:
+    needs: changes
+    if: fromJSON(needs.changes.outputs.parts).web
+    uses: ./.github/workflows/web.yml
 
   # android
   android:
@@ -133,6 +137,7 @@ jobs:
       - image
 
       # web
+      - web
 
       # android
       - android

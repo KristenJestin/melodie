@@ -9,19 +9,20 @@
 // value of another color. Its `text-on` names the grounds it is written on, its `line-on` those it draws thin
 // things on (an icon, a progress, a focus ring); a translucent ground says what is under it: "ok-bg over
 // raised". Sizes are in pixels at 100 % text, durations in milliseconds, tracking in parts of the text size.
+// A shadow is a list of layers in the color `shadow`: how far down, how blurred, how spread.
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 
 const modes = ["light", "dark"]
-const groups = ["color", "text", "weight", "space", "radius", "duration", "ease"]
+const groups = ["color", "text", "weight", "space", "size", "radius", "shadow", "duration", "ease"]
 // https://www.w3.org/TR/WCAG22/#contrast-minimum and #non-text-contrast
 const least = { "text-on": 4.5, "line-on": 3 }
 
 const header = "Written by design/tokens.mjs from design/tokens.json. Never edit it by hand."
 const rem = (px) => `${px / 16}rem`
 
-export function css({ color, text, weight, space, radius, duration, ease }) {
+export function css({ color, text, weight, space, size, radius, shadow, duration, ease }) {
   const lines = (group, name, value) => Object.entries(group).map(([key, v]) => `  --${name(key)}: ${value(v)};`)
   const colors = (mode) => lines(color, (key) => key, (v) => v[mode].replace(/^\{(.+)\}$/, "var(--$1)"))
   const shared = [
@@ -32,7 +33,9 @@ export function css({ color, text, weight, space, radius, duration, ease }) {
     ]),
     lines(weight, (key) => `weight-${key}`, String),
     lines(space, (key) => `space-${key}`, rem),
+    lines(size, (key) => `size-${key}`, rem),
     lines(radius, (key) => `radius-${key}`, rem),
+    lines(shadow, (key) => `shadow-${key}`, (layers) => layers.map(({ y, blur, spread }) => `0 ${rem(y)} ${rem(blur)} ${rem(spread)} var(--shadow)`).join(", ")),
     lines(duration, (key) => `duration-${key}`, (ms) => `${ms}ms`),
     lines(ease, (key) => `ease-${key}`, (points) => `cubic-bezier(${points.join(", ")})`),
   ]
@@ -48,8 +51,34 @@ ${colors("dark").join("\n")}
 `
 }
 
-// One line per surface: Rust and Kotlin are a function here, and their file.
-const outputs = { "web/src/tokens.css": css }
+/** The names of the tokens as Tailwind's theme, the only one the web has: a utility without a token does not exist. */
+export function theme({ color, text, weight, space, size, radius, shadow, duration, ease }) {
+  const lines = (group, name, token = name) => Object.keys(group).map((key) => `  --${name(key)}: var(--${token(key)});`)
+  const blocks = [
+    lines(color, (key) => `color-${key}`, (key) => key),
+    Object.keys(text).flatMap((key) => [
+      `  --text-${key}: var(--text-${key});`,
+      `  --text-${key}--line-height: var(--text-${key}-line);`,
+      `  --text-${key}--letter-spacing: var(--text-${key}-tracking);`,
+    ]),
+    lines(weight, (key) => `font-weight-${key}`, (key) => `weight-${key}`),
+    ["  --spacing-0: 0;", ...lines(space, (key) => `spacing-${key}`, (key) => `space-${key}`)],
+    // A media query cannot read a variable: this one holds the value.
+    [...lines(size, (key) => `container-${key}`, (key) => `size-${key}`), `  --breakpoint-narrow: ${rem(size.narrow)};`],
+    lines(radius, (key) => `radius-${key}`),
+    lines(shadow, (key) => `shadow-${key}`),
+    lines(duration, (key) => `transition-duration-${key}`, (key) => `duration-${key}`),
+    lines(ease, (key) => `ease-${key}`),
+  ]
+  return `/* ${header} */
+@theme inline reference {
+${blocks.map((block) => block.join("\n")).join("\n\n")}
+}
+`
+}
+
+// One line per file: Rust and Kotlin are a function here, and their file.
+const outputs = { "web/src/tokens.css": css, "web/src/theme.css": theme }
 
 /** What is wrong with these tokens, one line each, by the name of the token. */
 export function problems(tokens) {
