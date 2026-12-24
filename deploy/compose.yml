@@ -1,0 +1,132 @@
+# Mélodie's server, its database, its login provider and, for who has none, a proxy for HTTPS.
+# docs/server-install.md is its page. What changes from one machine to another is in `.env`, the secrets
+# are files in `secrets/`: nothing is to be edited here.
+name: melodie
+
+services:
+  server:
+    image: ghcr.io/kristenjestin/melodie-server:${MELODIE_VERSION:?set it in .env}
+    restart: unless-stopped
+    # The server takes up to 10 s to stop, which is when Docker kills by default.
+    stop_grace_period: 15s
+    depends_on:
+      database:
+        condition: service_healthy
+    environment:
+      MELODIE_DATABASE_URL: postgres://melodie@database/melodie
+      MELODIE_DATABASE_PASSWORD_FILE: /run/secrets/database-password
+      # The public address, https://${MELODIE_HOST}, goes here once the server reads it: with the sign-in.
+    secrets: [database-password]
+    volumes:
+      - type: bind
+        source: ${MUSIC:?set it in .env}
+        target: /music
+        # A folder that does not exist is an error, not an empty library.
+        bind:
+          create_host_path: false
+      - cache:/cache
+    networks: [default, database]
+    # Plain HTTP, for a proxy of this machine only.
+    ports: ["127.0.0.1:8480:8080"]
+    healthcheck:
+      test: [CMD, wget, -q, -O, /dev/null, "http://127.0.0.1:8080/readyz"]
+      interval: 10s
+      timeout: 6s
+      start_period: 30s
+
+  database:
+    image: postgres:18.7-alpine3.25
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: melodie
+      POSTGRES_PASSWORD_FILE: /run/secrets/database-password
+    secrets: [database-password]
+    volumes: ["database:/var/lib/postgresql"]
+    networks: [database]
+    healthcheck:
+      # By the network: while it makes an empty database, PostgreSQL answers on its socket only.
+      test: [CMD, pg_isready, -q, -h, 127.0.0.1, -U, melodie]
+      interval: 5s
+      timeout: 5s
+      start_period: 30s
+
+  rauthy:
+    image: ghcr.io/sebadob/rauthy:0.38.5
+    restart: unless-stopped
+    command: [serve, --config-file, /run/secrets/rauthy]
+    depends_on:
+      probe:
+        condition: service_completed_successfully
+    # They win over the file, which holds the secrets.
+    environment:
+      BOOTSTRAP_ADMIN_EMAIL: ${LOGIN_ADMIN:?set it in .env}
+      HQL_NODE_ID: 1
+      LISTEN_SCHEME: http
+      PUB_URL: ${LOGIN_HOST:?set it in .env}
+      PROXY_MODE: "true"
+      # The proxy is on the network of the containers, or on this machine.
+      TRUSTED_PROXIES: |-
+        127.0.0.0/8
+        10.0.0.0/8
+        172.16.0.0/12
+        192.168.0.0/16
+      RP_ID: ${LOGIN_HOST}
+      RP_ORIGIN: https://${LOGIN_HOST}:443
+    secrets: [rauthy]
+    volumes:
+      - rauthy:/app/data
+      - probe:/probe:ro
+    ports: ["127.0.0.1:8481:8080"]
+    healthcheck:
+      test: [CMD, /probe/busybox, wget, -q, -O, /dev/null, "http://127.0.0.1:8080/auth/v1/health"]
+      interval: 10s
+      timeout: 6s
+      start_period: 30s
+
+  # Rauthy's image has no program that asks for an address: its health check borrows this one.
+  probe:
+    image: busybox:1.37.0-musl
+    command: [cp, /bin/busybox, /probe/]
+    volumes: ["probe:/probe"]
+    network_mode: none
+
+  # Optional: `COMPOSE_PROFILES=proxy` in `.env` starts it.
+  proxy:
+    image: caddy:2.11.9-alpine
+    profiles: [proxy]
+    restart: unless-stopped
+    depends_on:
+      server:
+        condition: service_healthy
+      rauthy:
+        condition: service_healthy
+    environment:
+      MELODIE_HOST: ${MELODIE_HOST:?set it in .env}
+      LOGIN_HOST: ${LOGIN_HOST}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - proxy:/data
+    ports: ["443:443"]
+    healthcheck:
+      test: [CMD, wget, -q, -O, /dev/null, "http://127.0.0.1:2019/config/"]
+      interval: 5s
+      timeout: 5s
+      start_period: 30s
+
+networks:
+  # The database is reached by the server alone, and reaches nothing.
+  database:
+    internal: true
+
+volumes:
+  cache:
+  database:
+  probe:
+  proxy:
+  rauthy:
+
+secrets:
+  database-password:
+    file: secrets/database-password
+  rauthy:
+    file: secrets/rauthy.toml

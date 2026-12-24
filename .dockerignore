@@ -1,0 +1,7 @@
+# Only what the server is built from. Cargo reads the manifest of every crate of the workspace.
+*
+!Cargo.toml
+!Cargo.lock
+!core
+!desktop
+!server
