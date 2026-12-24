@@ -1,7 +1,7 @@
 //! The log, on the standard output, and the traces when a collector is configured.
 //!
-//! `MELODIE_LOG` sets the level of the server's own lines. Libraries never go below `warn`: at `debug`
-//! some of them write whole requests, tokens included.
+//! `MELODIE_LOG` sets the level of the server's own lines. Libraries stay at `warn`: what they
+//! write below it is not chosen here, and nothing says it holds no secret.
 
 use std::time::Duration;
 
