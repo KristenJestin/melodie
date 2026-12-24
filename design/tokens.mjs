@@ -1,21 +1,22 @@
 #!/usr/bin/env node
 // Writes the values of the look, design/tokens.json, for each surface. Refuses a file that is not sound:
-// a color without its light or its dark value, a text under 4.5:1 on a ground it is used on.
+// a color without its light or its dark value, a text under 4.5:1 or a line under 3:1 on a ground it is used on.
 //
 //   node design/tokens.mjs           writes the files
 //   node design/tokens.mjs --check   red when a written file is out of date
 //
 // In tokens.json, a color is `#rrggbb`, `#rrggbbaa`, `oklch(l c h)`, `oklch(l c h / a)` or `{name}`, the
-// value of another color. Its `text-on` names the grounds it is written on; a translucent ground says what
-// is under it: "ok-bg over raised". Sizes are in pixels at 100 % text, durations in milliseconds, tracking
-// in parts of the text size.
+// value of another color. Its `text-on` names the grounds it is written on, its `line-on` those it draws thin
+// things on (an icon, a progress, a focus ring); a translucent ground says what is under it: "ok-bg over
+// raised". Sizes are in pixels at 100 % text, durations in milliseconds, tracking in parts of the text size.
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 
 const modes = ["light", "dark"]
 const groups = ["color", "text", "weight", "space", "radius", "duration", "ease"]
-const least = 4.5
+// https://www.w3.org/TR/WCAG22/#contrast-minimum and #non-text-contrast
+const least = { "text-on": 4.5, "line-on": 3 }
 
 const header = "Written by design/tokens.mjs from design/tokens.json. Never edit it by hand."
 const rem = (px) => `${px / 16}rem`
@@ -56,7 +57,7 @@ export function problems(tokens) {
   for (const group of Object.keys(tokens)) if (!groups.includes(group)) found.push(`${group}: unknown group`)
   const colors = tokens.color ?? {}
   for (const [name, color] of Object.entries(colors)) {
-    for (const key of Object.keys(color)) if (![...modes, "text-on"].includes(key)) found.push(`color ${name}: unknown key ${key}`)
+    for (const key of Object.keys(color)) if (![...modes, ...Object.keys(least)].includes(key)) found.push(`color ${name}: unknown key ${key}`)
     for (const mode of modes) {
       if (!color[mode]) found.push(`color ${name}: no ${mode} value`)
       else if (!rgba(colors, name, mode)) found.push(`color ${name}: ${mode} value ${color[mode]} cannot be read`)
@@ -65,7 +66,8 @@ export function problems(tokens) {
   if (found.length) return found
 
   for (const [name, color] of Object.entries(colors)) {
-    for (const ground of color["text-on"] ?? []) {
+    const pairs = Object.keys(least).flatMap((list) => (color[list] ?? []).map((ground) => [ground, least[list]]))
+    for (const [ground, floor] of pairs) {
       const layers = ground.split(" over ")
       const unknown = layers.find((layer) => !colors[layer])
       if (unknown) {
@@ -81,7 +83,7 @@ export function problems(tokens) {
         }
         const ratio = contrast(over(rgba(colors, name, mode), under), under)
         // Cut, not rounded: 4.499 must not be said to be 4.50.
-        if (ratio < least) found.push(`${pair}: ${(Math.floor(ratio * 100) / 100).toFixed(2)}, under ${least}`)
+        if (ratio < floor) found.push(`${pair}: ${(Math.floor(ratio * 100) / 100).toFixed(2)}, under ${floor}`)
       }
     }
   }
@@ -90,10 +92,13 @@ export function problems(tokens) {
 
 /** A color as red, green, blue and alpha from 0 to 1, or nothing when it cannot be read. */
 export function rgba(colors, name, mode) {
-  const value = colors[name][mode]
-  const other = /^\{(.+)\}$/.exec(value)
-  // The value of another color, which holds its own: one step, so there is no circle to follow.
-  const written = other ? colors[other[1]]?.[mode] : value
+  let written = colors[name][mode]
+  // The value of another color, which may follow a third one. A circle ends nowhere: it cannot be read.
+  const seen = new Set()
+  for (let other; (other = /^\{(.+)\}$/.exec(written)); written = colors[other[1]]?.[mode]) {
+    if (seen.has(written)) return
+    seen.add(written)
+  }
   if (/^#([0-9a-f]{2}){3,4}$/.test(written)) {
     const [r, g, b, a = 255] = written.match(/[0-9a-f]{2}/g).map((byte) => parseInt(byte, 16))
     return [r / 255, g / 255, b / 255, a / 255]

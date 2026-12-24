@@ -11,6 +11,8 @@ import { fileURLToPath } from "node:url"
 import { css, problems } from "./tokens.mjs"
 
 const here = fileURLToPath(new URL(".", import.meta.url))
+const tokens = JSON.parse(readFileSync(join(here, "tokens.json"), "utf8"))
+const look = tokens.color
 
 // The smallest file that is accepted: black on white, white on black.
 const small = (color = {}) => ({
@@ -90,6 +92,18 @@ test("a pair just over the contrast is accepted", () => {
   assert.deepEqual(problems(small({ quiet: { light: "#767676", dark: "#ffffff", "text-on": ["page"] } })), [])
 })
 
+test("a line under 3:1 on one of its grounds is refused, by its name", () => {
+  const thin = { light: "#959595", dark: "#ffffff", "line-on": ["page"] }
+  // 2.996:1, said without rounding it up.
+  assert.deepEqual(problems(small({ thin })), ["contrast thin on page (light): 2.99, under 3"])
+})
+
+test("a line just over 3:1 is accepted, where a text is not", () => {
+  const thin = { light: "#949494", dark: "#ffffff" }
+  assert.deepEqual(problems(small({ thin: { ...thin, "line-on": ["page"] } })), [])
+  assert.deepEqual(problems(small({ thin: { ...thin, "text-on": ["page"] } })), ["contrast thin on page (light): 3.03, under 4.5"])
+})
+
 test("a translucent ground is judged over what is under it", () => {
   const veil = { light: "#00000080", dark: "#00000080" }
   const on = (ground) => small({ veil, note: { light: "#000000", dark: "#ffffff", "text-on": [ground] } })
@@ -125,12 +139,40 @@ test("a color can take the value of another", () => {
   assert.deepEqual(problems(tokens), ["contrast note on card (dark): 1.00, under 4.5"])
 })
 
+test("a color can follow one that follows another", () => {
+  const line = { light: "{page}", dark: "{ink}" }
+  const tokens = small({ line, ring: { light: "{line}", dark: "{line}", "line-on": ["page"] } })
+  assert.deepEqual(problems(tokens), ["contrast ring on page (light): 1.00, under 3"])
+})
+
+test("colors that follow each other in a circle are refused, by their names", () => {
+  const tokens = small({ one: { light: "{two}", dark: "#ffffff" }, two: { light: "{one}", dark: "#ffffff" } })
+  assert.deepEqual(problems(tokens), ["color one: light value {two} cannot be read", "color two: light value {one} cannot be read"])
+})
+
 test("oklch is read as a browser reads it", () => {
   // The greens of the prototype: oklch(0.792 0.18 151.711) is #4ade80 at 8 bits, within one step.
   const tokens = small({ go: { light: "#000000", dark: "oklch(0.792 0.18 151.711)", "text-on": ["page"] } })
   assert.deepEqual(problems(tokens), [])
   const white = small({ go: { light: "oklch(1 0 0)", dark: "oklch(1 0 0)", "text-on": ["page"] } })
   assert.deepEqual(problems(white), ["contrast go on page (light): 1.00, under 4.5"])
+})
+
+test("light and dark give the same primary and the same primary-foreground", () => {
+  for (const name of ["primary", "primary-foreground"]) assert.equal(look[name].light, look[name].dark, name)
+})
+
+test("a primary-line under 3:1 on one of its grounds is refused, by its name", () => {
+  const pale = { ...look["primary-line"], light: look.primary.light }
+  const refused = problems({ ...tokens, color: { ...look, "primary-line": pale } })
+  assert.ok(refused.includes("contrast primary-line on background (light): 2.59, under 3"), refused.join("\n"))
+})
+
+test("primary and primary-line are on no list of text colours", () => {
+  for (const name of ["primary", "primary-line"]) {
+    assert.ok(look[name], name)
+    assert.equal(look[name]["text-on"], undefined, name)
+  }
 })
 
 test("the CSS holds every token, light and dark", () => {

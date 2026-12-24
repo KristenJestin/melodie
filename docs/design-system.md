@@ -17,7 +17,8 @@ A generated file is never edited by hand. **No value is written in a screen**: a
 that is not a token is a defect.
 
 **A text colour says in `design/tokens.json` which grounds it is written on** (`text-on`), and CI refuses a pair
-under 4.5:1. A screen that writes it on another ground adds that ground there first.
+under 4.5:1. The colour of thin things says it too (`line-on`), at 3:1. A screen that uses one on another ground
+adds that ground there first.
 
 ## Components
 
@@ -33,10 +34,23 @@ under 4.5:1. A screen that writes it on another ground adds that ground there fi
 
 ## The look
 
-- Warm neutrals and **one pink, the primary colour**: the main button of a page, the focus ring, the logo, and the
-  state of the music (what plays, what is liked). The prototype's `--primary` is black or white: on this point
-  the tokens win.
-- One main button per page. The other buttons stay neutral, and so do charts, switches and sliders.
+- Warm neutrals and **one pink, the primary colour, the same in light and in dark**: the main button of a page, a
+  switch that is on, the focus ring, the logo, and the state of the music (what plays, what is liked).
+
+  | Token | For |
+  |---|---|
+  | `primary`, with `primary-foreground` written on it | grounds: the main button, a switch that is on, a badge; and the logo |
+  | `primary-line` | thin things: an icon that is on (like, shuffle), the progress and the waveform played, the focus ring, the line under a tab |
+  | `primary-text` | the title of what plays: pink in dark, the ordinary text colour in light |
+
+- **In light, pink is never a text colour**: `primary` and `primary-line` are on no `text-on` list. The title that
+  plays stays black and semibold, and the mark that moves beside it says it plays: **a playing row always holds
+  that mark**, in the queue and in the devices too.
+- On the pink, the tokens win over the web prototype: its light pink is the old, darker one, some of its playing
+  rows have only a pink title, and its `--primary` is black or white.
+- One main button per page. The other buttons stay neutral, and so do charts. On a slider, the progress played is
+  `primary-line`. The part played is not told by its colour alone, so `track` and `wave` are not on the `line-on`
+  list: a progress bar or a waveform also gives the position another way, the elapsed time or the thumb.
 - Hairlines and framed bands. No nested cards, no blur.
 - Status colours always come with an icon or a word.
 - Keyboard everywhere, a visible focus, a tooltip on every icon, readable at 200 % text.
