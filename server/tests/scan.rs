@@ -14,14 +14,17 @@ use std::process::Command;
 use std::sync::{Arc, Barrier};
 use std::time::{Duration, Instant};
 
-use common::music::{COMMENTS, Music, ffmpeg, flac, id3, rights};
+use common::music::{
+    COMMENTS, Music, ape, ffmpeg, flac, id3, id3_compressed, id3_padded, id3v1, made,
+    nested_chapters, opus_with_comments, rights,
+};
 use common::postgres::Database;
 use common::program::{Program, answer, get, send};
 use common::{DOOR, Invented};
 use melodie_server::config::Config;
 use melodie_server::{Server, parts, telemetry};
 use serde_json::{Value, json};
-use sqlx::PgPool;
+use sqlx::{PgPool, Postgres, Transaction};
 use tokio::runtime::Runtime;
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
@@ -40,6 +43,10 @@ const SCANS: &str = "select count(*) from apalis.jobs
 /// At least one was asked for, and nothing is left to do.
 const FINISHED: &str = "select coalesce(bool_and(status = 'Done'), false) from apalis.jobs
      where convert_from(job, 'UTF8')::jsonb ->> 'name' = 'scan'";
+
+/// A scan waits for a table that a test holds.
+const ONE_WAITS: &str = "select count(*) = 1 from pg_stat_activity
+     where datname = current_database() and wait_event_type = 'Lock' and wait_event = 'relation'";
 
 const TRACKS: &str = "select count(*) from tracks";
 const MISSING: &str = "select count(*) from files where missing_since is not null";
@@ -118,6 +125,18 @@ impl Running {
             is(&request(self.address, Some("admin"), SCAN, None).await, 204);
             finished.await;
         }
+    }
+
+    /// Asks for a scan, which listed the folder and waits for the end of this transaction to go on.
+    async fn held_scan(&self) -> Transaction<'static, Postgres> {
+        let mut held = self.pool.begin().await.unwrap();
+        sqlx::query("lock table files in access exclusive mode")
+            .execute(&mut *held)
+            .await
+            .unwrap();
+        is(&request(self.address, Some("admin"), SCAN, None).await, 204);
+        self.wait(ONE_WAITS).await;
+        held
     }
 
     async fn confirm(&self, gone: u32) -> String {
@@ -300,6 +319,18 @@ fn refused(path: &Path) -> bool {
     File::open(path).is_err()
 }
 
+/// Whether the tests run as `root`, and then says that one is skipped.
+fn nothing_is_refused() -> bool {
+    let probe = Music::empty();
+    rights(&probe.folder(), 0o000);
+    let refuses = refused(&probe.folder());
+    rights(&probe.folder(), 0o755);
+    if !refuses {
+        say("skipped: nothing is refused to root");
+    }
+    !refuses
+}
+
 fn song(number: usize) -> String {
     format!("album/{number:03}.flac")
 }
@@ -410,16 +441,82 @@ async fn a_folder_that_is_empty_changes_nothing_and_is_reported_once() {
 /// "How to verify", 2: a folder that cannot be read is as good as absent.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_music_folder_that_cannot_be_read_changes_nothing() {
-    let probe = Music::empty();
-    rights(&probe.folder(), 0o000);
-    let refuses = refused(&probe.folder());
-    rights(&probe.folder(), 0o755);
-    if !refuses {
-        return say("skipped: nothing is refused to root");
+    if nothing_is_refused() {
+        return;
     }
     let away = |music: &Music| rights(&music.folder(), 0o000);
     let back = |music: &Music| rights(&music.folder(), 0o755);
     nothing_changes_without("absent", away, back).await;
+}
+
+/// The names are still there, but the system says nothing more of what is in the folder.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_disk_that_fails_is_not_whole() {
+    if nothing_is_refused() {
+        return;
+    }
+    let away = |music: &Music| rights(&music.folder(), 0o444);
+    let back = |music: &Music| rights(&music.folder(), 0o755);
+    nothing_changes_without("absent", away, back).await;
+}
+
+/// Files that nobody can see are not files that are back.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_disk_that_fails_does_not_close_an_alert() {
+    if nothing_is_refused() {
+        return;
+    }
+    let music = songs(100);
+    music.flac("other/one.flac", &[("TITLE", "Other")]);
+    let server = Running::start(&music).await;
+    for number in 0..21 {
+        music.hide(&song(number));
+    }
+    server.scan().await;
+    assert_eq!(server.count(OPEN_ALERTS).await, 1);
+
+    let album = music.path("album");
+    rights(&album, 0o000);
+    server.scan().await;
+    // Before anything can fail: the folder must be removed at the end.
+    rights(&album, 0o755);
+    assert_eq!(server.count(OPEN_ALERTS).await, 1, "the alert is closed");
+    assert_eq!(server.count(MISSING).await, 0);
+
+    server.scan().await;
+    assert_eq!(server.count(OPEN_ALERTS).await, 1);
+    assert_eq!(server.count(MISSING).await, 0);
+    assert_eq!(server.problems().await["folder"]["gone"], 21);
+
+    for number in 0..21 {
+        music.give_back(&song(number));
+    }
+    server.scan().await;
+    assert_eq!(server.count(OPEN_ALERTS).await, 0);
+    assert_eq!(server.count(ALERTS).await, 1);
+    assert_eq!(server.count(MISSING).await, 0);
+    server.stop().await;
+}
+
+/// The folder was there when it was listed, and is not any more when the missing files are marked.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_disk_that_goes_away_during_the_scan_marks_nothing_missing() {
+    let music = songs(10);
+    let server = Running::start(&music).await;
+    music.hide(&song(3));
+    let held = server.held_scan().await;
+    music.unmount();
+    held.rollback().await.unwrap();
+    server.finished().await;
+    assert_eq!(server.count(MISSING).await, 0);
+    assert_eq!(server.count(OPEN_ALERTS).await, 1);
+    assert_eq!(server.problems().await["folder"]["state"], "absent");
+
+    music.mount();
+    server.scan().await;
+    assert_eq!(server.count(MISSING).await, 1);
+    assert_eq!(server.count(OPEN_ALERTS).await, 0);
+    server.stop().await;
 }
 
 /// "How to verify", 2: 21 % of the files gone.
@@ -723,23 +820,85 @@ async fn a_damaged_file_is_opened_again_only_when_it_changes() {
     server.stop().await;
 }
 
+/// A file that would end the program, or hold it for minutes, is left out alone, and is not read again.
+async fn only_the_hostile_file_is_left_out(name: &str, content: &[u8]) {
+    const PATIENCE: Duration = Duration::from_secs(90);
+    const TWO_FINISHED: &str =
+        "select count(*) > 1 and coalesce(bool_and(status = 'Done'), false) from apalis.jobs
+         where convert_from(job, 'UTF8')::jsonb ->> 'name' = 'scan'";
+    let music = Music::empty();
+    music.flac("a.flac", &[("TITLE", "Good one")]);
+    music.write(name, content);
+    music.flac("z.flac", &[("TITLE", "Good two")]);
+    let database = Database::empty().await;
+    let pool = PgPool::connect_with(database.options()).await.unwrap();
+    let folder = music.folder();
+    let variables = [("MELODIE_MUSIC", folder.to_str().unwrap())];
+    // The first moves each time that the row is written.
+    let written = async || {
+        sqlx::query_as::<_, (String, Option<String>)>(
+            "select xmin::text, problem from files where path = $1",
+        )
+        .bind(name.as_bytes())
+        .fetch_one(&pool)
+        .await
+        .unwrap()
+    };
+
+    let mut program = Program::start(&database, &variables);
+    let address = program.address();
+    wait(&pool, FINISHED, PATIENCE).await;
+    let titles: Vec<String> = sqlx::query_scalar("select title from tracks order by title")
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+    assert_eq!(titles, ["Good one", "Good two"]);
+    let before = written().await;
+    assert_eq!(before.1.as_deref(), Some("too_large"));
+    is(&get(address, "/readyz"), 200);
+    program.terminate();
+    let (status, said) = program.end();
+    assert!(status.success(), "{said}");
+
+    let mut program = Program::start(&database, &variables);
+    let address = program.address();
+    wait(&pool, TWO_FINISHED, PATIENCE).await;
+    assert_eq!(written().await, before, "it was read again");
+    is(&get(address, "/readyz"), 200);
+}
+
+/// Read by a function that calls itself for each of them, they fill the stack.
+#[tokio::test(flavor = "multi_thread")]
+async fn nested_chapters_do_not_kill_the_server() {
+    let sound = made("sound.mp3", &["-id3v2_version", "0"]);
+    let file = [nested_chapters(100_000), sound].concat();
+    only_the_hostile_file_is_left_out("m.mp3", &file).await;
+}
+
+/// Each frame is compared with all those before it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_tag_of_countless_frames_does_not_hold_the_scan() {
+    let names: Vec<String> = (0..400_000).map(|it| format!("{it:06}")).collect();
+    let texts: Vec<(&str, &str)> = names.iter().map(|name| (name.as_str(), "a")).collect();
+    let sound = made("sound.mp3", &["-id3v2_version", "0"]);
+    let file = [id3("Countless", &texts), sound].concat();
+    only_the_hostile_file_is_left_out("m.mp3", &file).await;
+}
+
+/// 54 MB of file, and more than ten times that once read.
+#[tokio::test(flavor = "multi_thread")]
+async fn countless_tiny_comments_do_not_take_the_memory() {
+    only_the_hostile_file_is_left_out("m.opus", &opus_with_comments(9_000_000)).await;
+}
+
 /// Ten requests, each this long after the one before, while a scan is held in the middle.
 async fn ten_requests_during_a_scan_ask_for_one_more(apart: Duration) {
-    const ONE_WAITS: &str = "select count(*) = 1 from pg_stat_activity
-         where datname = current_database() and wait_event_type = 'Lock' and wait_event = 'relation'";
     let music = songs(3);
     let server = Running::start(&music).await;
     let address = server.address;
     let before = server.count(SCANS).await;
 
-    let mut held = server.pool.begin().await.unwrap();
-    sqlx::query("lock table files in access exclusive mode")
-        .execute(&mut *held)
-        .await
-        .unwrap();
-    is(&request(address, Some("admin"), SCAN, None).await, 204);
-    server.wait(ONE_WAITS).await;
-
+    let held = server.held_scan().await;
     let answers = tokio::task::spawn_blocking(move || {
         let together = &Barrier::new(10);
         std::thread::scope(|scope| {
@@ -1077,6 +1236,30 @@ async fn lyrics_come_from_the_lrc_file_before_the_tag() {
     server.stop().await;
 }
 
+/// The song has its track meanwhile.
+#[tokio::test(flavor = "multi_thread")]
+async fn lyrics_the_system_refuses_are_read_later() {
+    if nothing_is_refused() {
+        return;
+    }
+    let music = Music::empty();
+    music.flac("song.flac", &[("TITLE", "Song")]);
+    music.write("song.lrc", b"[00:00.10]Invented line");
+    rights(&music.path("song.lrc"), 0o000);
+    let server = Running::start(&music).await;
+    let expected = BTreeMap::from([("song.lrc".to_owned(), "refused".to_owned())]);
+    assert_eq!(server.unreadable().await, expected);
+    assert_eq!(server.titles().await, ["Song"]);
+
+    // No date changes with the rights.
+    rights(&music.path("song.lrc"), 0o644);
+    server.scan().await;
+    let lyrics = server.track("song.flac").await["lyrics"].clone();
+    assert_eq!(lyrics, "[00:00.10]Invented line");
+    assert!(server.unreadable().await.is_empty());
+    server.stop().await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn each_format_is_read() {
     let formats: [(&str, &[&str]); 10] = [
@@ -1110,6 +1293,79 @@ async fn each_format_is_read() {
         let duration = track["duration"].as_i64().unwrap_or_default();
         assert!(duration > 0, "{name}: {duration} ms");
     }
+    server.stop().await;
+}
+
+/// Its length is only known by going through all of it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_long_aac_is_read() {
+    // About 20,000 frames.
+    let sound = made("sound.aac", &["-c:a", "aac"]).repeat(450);
+    let music = Music::empty();
+    // A limit on what is read of a file can fall in several places of a frame: the start of the sound moves by
+    // what is read at once, so that it falls in each of them.
+    for (name, title, padding) in [
+        ("1.aac", "Long one", 0),
+        ("2.aac", "Long three", 8 * 1024),
+        ("3.aac", "Long two", 16 * 1024),
+    ] {
+        music.write(name, &[id3_padded(title, padding), sound.clone()].concat());
+    }
+    let server = Running::start(&music).await;
+    assert_eq!(server.unreadable().await, BTreeMap::new());
+    let titles = ["Long one", "Long three", "Long two"];
+    assert_eq!(server.titles().await, titles);
+    server.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_id3v1_does_not_win_over_a_better_tag() {
+    const TITLE: &str = "An invented title that is a little too long";
+    let sound = made("sound.mp3", &["-id3v2_version", "0", "-write_xing", "0"]);
+    let better = ape(&[
+        ("Title", TITLE),
+        ("Artist", "First Voice"),
+        ("Album", "Whole"),
+    ]);
+    let music = Music::empty();
+    let file = [sound, better, id3v1(TITLE, "First Voice", "Whole")].concat();
+    music.write("song.mp3", &file);
+    let server = Running::start(&music).await;
+    assert_eq!(server.track("song.mp3").await["title"], TITLE);
+    server.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_track_number_keeps_the_words_of_the_file() {
+    let music = Music::empty();
+    let tags = [("TRACKNUMBER", "03/12"), ("DISCNUMBER", "1/2")];
+    music.flac("song.flac", &tags);
+    let server = Running::start(&music).await;
+    assert_eq!(server.raw_tags("song.flac").await, json!(tags));
+    let track = server.track("song.flac").await;
+    assert_eq!(track["number"], 3);
+    assert_eq!(track["disc"], 1);
+    server.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_compressed_id3_frame_is_read() {
+    let music = Music::empty();
+    let sound = made("sound.mp3", &["-id3v2_version", "0"]);
+    music.write("song.mp3", &[id3_compressed("Compressed"), sound].concat());
+    let server = Running::start(&music).await;
+    assert_eq!(server.unreadable().await, BTreeMap::new());
+    assert_eq!(server.titles().await, ["Compressed"]);
+    server.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn flac_in_ogg_is_said_unsupported() {
+    let music = Music::empty();
+    ffmpeg(&music.path("song.oga"), &["-c:a", "flac"]);
+    let server = Running::start(&music).await;
+    let expected = BTreeMap::from([("song.oga".to_owned(), "unsupported".to_owned())]);
+    assert_eq!(server.unreadable().await, expected);
     server.stop().await;
 }
 
