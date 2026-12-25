@@ -128,6 +128,11 @@ devices get in.
   Rauthy 0.38.5).
 - **The limit of it**: somebody disabled at the provider only keeps their applications, until their devices are revoked or
   their address leaves `MELODIE_ACCOUNTS`. A stolen key works until then too.
+- **Another limit**: while a browser has a session open at the provider, a program on that computer can ask for a sign-in
+  as if it were Mélodie, and have it with no gesture of the person. So can an application of a phone that declares the same
+  scheme. PKCE does not prevent it: who asks chooses the challenge. It then registers a device, with a key and the role of the
+  account. That device is in the list, under the name it chose, and is revoked there. The consent page of Rauthy 0.38.5
+  does not close this: once given to Mélodie, a consent covers whoever asks under its name.
 - When the answer of the registration is lost, the person signs in again. The device left behind has a key nobody knows: it
   stays in the list, never used (`last_used_at` null), until somebody revokes it or 90 days pass.
 - Only the accounts allowed in the server's configuration get in, named there by their e-mail address. The first one is
@@ -136,6 +141,9 @@ devices get in.
   is refused at the first request after the restart that reads it, whatever the device.
 - **A browser is a device too** (`web`), registered by its sign-in and named after what it says it is (`Firefox, Linux`). It
   has its session and no key. It leaves the list when the session ends: signed out, signed in again, or after 7 days.
+  The server notes the session when the sign-in begins, on `/v1/sign-in`, and ends it when the new one succeeds. A browser
+  that sends no session there (its cookies were deleted, or a link of another site opened that address) is a new device:
+  the old one stays in the list until its 7 days are over or somebody revokes it.
 - An account sees and changes its own devices only, an `admin` too. The device of another account answers as one that does
   not exist (404). A revoked device is refused from its next request on, and a browser loses its session.
 - The last use of a device is written once an hour at most.
