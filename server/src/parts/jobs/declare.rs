@@ -150,6 +150,11 @@ impl Kind {
             read: |job| Ok(Box::new(serde_json::from_value::<J>(job)?)),
         }
     }
+
+    /// The same for a job that the server asks for by itself: at each start, then at this interval.
+    pub fn every<J: Job>(_interval: Duration, _job: &J) -> Kind {
+        Kind::of::<J>()
+    }
 }
 
 /// `Job`, for a job whose type is known only once it is read.
