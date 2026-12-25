@@ -633,7 +633,7 @@ async fn a_job_never_runs_beside_itself_when_the_database_fails() {
         .execute(&pool)
         .await
         .unwrap();
-    server.says("it starts again");
+    server.says("it starts again queue=\"scan\"");
     sqlx::query("alter table apalis.away rename to workers")
         .execute(&pool)
         .await
@@ -819,7 +819,10 @@ async fn a_database_that_fails_does_not_cost_the_last_try() {
     .execute(&pool)
     .await
     .unwrap();
-    server.says("are not given back");
+    server.says("it starts again queue=\"scan\"");
+    // The batch ends, the job is given back in vain.
+    wait(&pool, "select count(*) = 1 from kept").await;
+    tokio::time::sleep(Duration::from_secs(2)).await;
     sqlx::raw_sql(
         "begin; alter table apalis.away rename to workers; alter table apalis.gone rename to jobs; commit",
     )
@@ -855,7 +858,7 @@ async fn a_stop_after_a_failure_of_the_database_still_finishes_the_batch() {
         .execute(&pool)
         .await
         .unwrap();
-    server.says("it starts again");
+    server.says("it starts again queue=\"scan\"");
     server.terminate();
     let (status, said) = server.end();
     assert!(status.success(), "{said}");
