@@ -11,6 +11,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         timeout-minutes: 5
+        with:
+          fetch-depth: 0
       - run: tools/install-build-libraries.sh
         timeout-minutes: 15
       - run: cargo test -p melodie-desktop --lib --locked --no-run
@@ -18,6 +20,27 @@ jobs:
       - name: The tests of the theme, once, without load
         timeout-minutes: 5
         run: cargo test -p melodie-desktop --lib --locked theme::tests
+      # The very test of the issue, its switch stopped for a second between the removal and the rename.
+      - name: The test of the issue with a slow switch, before the fix and after
+        timeout-minutes: 20
+        run: |
+          file=desktop/window/src/theme.rs
+          slow='0,/switch_theme(&o, LATTE, || {});/s//switch_theme(\&o, LATTE, || std::thread::sleep(Duration::from_secs(1)));/'
+          one() { cargo test -p melodie-desktop --lib --locked theme::tests::a_change_on_disk_is_followed_live; }
+          git show 16acb7692ff56c9c5038552fde95e05b71bc7860:$file > "$RUNNER_TEMP/before.rs"
+          cp "$RUNNER_TEMP/before.rs" $file
+          sed -i "$slow" $file
+          git diff --no-index "$RUNNER_TEMP/before.rs" $file || true
+          echo '=== before the fix'
+          if one > "$RUNNER_TEMP/before" 2>&1; then echo 'it passes: not reproduced'; exit 1; fi
+          tail -n 20 "$RUNNER_TEMP/before"
+          grep -q '^the new palette' "$RUNNER_TEMP/before"
+          git checkout HEAD -- $file
+          sed -i "$slow" $file
+          git diff $file
+          echo '=== after the fix'
+          one
+          git checkout HEAD -- $file
       - name: The tests of the theme, 200 times, under load
         if: success() || failure()
         timeout-minutes: 60
