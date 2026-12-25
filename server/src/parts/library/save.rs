@@ -63,7 +63,7 @@ struct TrackRow {
     lyrics: Option<String>,
     recording: Option<Uuid>,
     release_track: Option<Uuid>,
-    format: &'static str,
+    format: String,
     duration: i32,
     bitrate: Option<i32>,
     sample_rate: Option<i32>,
@@ -76,7 +76,7 @@ struct CreditRow {
     track: Option<Uuid>,
     album: Option<Uuid>,
     artist: Uuid,
-    role: &'static str,
+    role: String,
     position: usize,
     detail: Option<String>,
 }
@@ -116,7 +116,7 @@ pub async fn save(
             track: None,
             album: Some(*id),
             artist: artists[&artist_key(person)],
-            role: "artist",
+            role: "artist".to_owned(),
             position,
             detail: None,
         }));
@@ -157,7 +157,7 @@ pub async fn save(
     for (file, people) in credited {
         let mut positions = HashMap::new();
         for credit in people {
-            let position = positions.entry(credit.role).or_insert(0);
+            let position = positions.entry(credit.role.clone()).or_insert(0);
             credits.push(CreditRow {
                 track: Some(tracks[&file]),
                 album: None,

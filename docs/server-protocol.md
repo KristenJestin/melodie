@@ -221,15 +221,23 @@ talk: a like or a playlist edit made in one does not reach the other.
 - **An unreadable file** is listed with its reason: `damaged`, `too_large`, `refused`, `unsupported`, `link`, or `folder`, one
   that cannot be listed, whose files are not taken for gone. A file that read badly is opened again once it changes. One
   the system refused is tried at each scan: its rights can change without it.
-- **Every tag is kept**, known or not, under the name the file gives it, within limits: 64 KB for a value, 256 KB and 1,000
-  tags for a file, 500 characters for a name or a title. Of what is not text, only the name is kept. A tag of more than
-  64 MB makes its file `too_large`; the images in the file do not count.
+- **No file can stop the server.** The tags are read by a process of its own, the same program, that serves one file after
+  the other within 512 MB of memory and 10 s of computing for a file. One that passes them, or kills this process, is
+  `too_large`, and is read again only once it changes. One that the disk does not give in 30 s is `refused`.
+- **Every tag is kept**, known or not, within limits: 64 KB for a value, 256 KB and 1,000 tags for a file, 500 characters
+  for a name or a title. Of what is not text, only the name is kept. The name is the one the file gives, except the old ones
+  that became others: the frames of ID3v2.2 and 2.3 are under their name of ID3v2.4 (`TYER`, `TDAT` and `TIME` make one
+  `TDRC`), and the `gnre` of MP4 is `©gen`.
+- **FLAC in an Ogg file is not read**, nor is Speex: `unsupported`.
 - **People are credited one by one, without guessing**: the values of `ARTISTS` if the file has them, else each value of
   `ARTIST`, cut at `;` alone. `/`, `&` and `feat.` are also in names. Their MusicBrainz ids are used when there are as many
   as names.
 - **The 20 %** is of the files known and not already missing. When they are gone, the folder is `incomplete`; it can also
   be `absent` or `empty`. The scans then change nothing at all, new files included, until it is over or an `admin` confirms
   the number of files gone. If more are gone by then, it has to be confirmed again.
+- **A disk that fails is not music that is gone.** When the folder gives nothing that can be read, or goes away during the
+  scan, it is `absent`. Files in a folder that cannot be listed are not counted as gone, and an alert is not over while some
+  are. A file is marked missing only once the system says that it is not there.
 - **Probable duplicates**: the same MusicBrainz release-track id, else the same title, artist, album, disc and number.
 
 ### Reading the audio on a device

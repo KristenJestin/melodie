@@ -5,23 +5,26 @@
 //! the list, and does not open again what it already saved. No file is ever opened for writing.
 
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use sqlx::{PgConnection, PgPool, Row};
 use uuid::Uuid;
 
-use super::folder::{Found, Stamp, Walk, from_bytes};
+use super::folder::{Found, Root, Stamp, Walk, from_bytes};
 use super::problems::Reason;
+use super::reader::Reader;
 use super::save::save;
 use super::tags::{self, Failed, METHOD};
 use crate::parts::App;
 use crate::parts::jobs::{self, Batch, Failure, Job, Queue};
 
-/// The most files in a batch, and the time after which it is saved with fewer: a stop waits for its end.
+/// The most files in a batch. It is saved with fewer after this time, as a stop waits for its end, or once they
+/// say this much, in bytes: PostgreSQL takes 256 MB at once at most.
 const AT_ONCE: usize = 200;
 const SLICE: Duration = Duration::from_secs(3);
+const LARGEST_BATCH: usize = 16 << 20;
 
 #[derive(Default, Serialize, Deserialize)]
 pub struct Scan {
@@ -39,7 +42,11 @@ enum Step {
 
 /// What a pass has to do, once the folder is listed.
 struct Plan {
-    root: PathBuf,
+    /// `None`: it is not there, and an `admin` accepted it.
+    root: Option<Root>,
+    reader: Reader,
+    /// Known and not already missing, before this pass.
+    present: usize,
     /// Listed in all, for the log.
     files: usize,
     to_read: Vec<Found>,
@@ -48,7 +55,7 @@ struct Plan {
     unreadable: usize,
     /// As they were, and marked missing until now.
     back: Vec<Uuid>,
-    gone: Vec<Uuid>,
+    gone: Vec<(PathBuf, Uuid)>,
     left_out: Vec<(PathBuf, Reason)>,
 }
 
@@ -66,9 +73,9 @@ impl Job for Scan {
                 sqlx::query("update scan set asked = null")
                     .execute(&app.database)
                     .await?;
-                match Walk::start(music) {
+                match Walk::start(&music.folder) {
                     Some(walk) => self.step = Step::Listing(walk),
-                    None => match plan(&app.database, None).await? {
+                    None => match plan(&app.database, None, &music.reader).await? {
                         Some(plan) => self.step = Step::Reading(plan),
                         None => return Ok(Batch::Done),
                     },
@@ -91,7 +98,7 @@ impl Job for Scan {
                 let Step::Listing(walk) = std::mem::take(&mut self.step) else {
                     unreachable!("it is the step of this branch");
                 };
-                let Some(plan) = plan(&app.database, Some(walk)).await? else {
+                let Some(plan) = plan(&app.database, Some(walk), &music.reader).await? else {
                     return Ok(Batch::Done);
                 };
                 let total = plan.to_read.len() as u32;
@@ -117,22 +124,35 @@ impl Job for Scan {
 }
 
 impl Plan {
-    async fn read(&mut self, database: &PgPool) -> Result<(), sqlx::Error> {
+    async fn read(&mut self, database: &PgPool) -> Result<(), Failure> {
+        let Some(root) = &self.root else {
+            return Ok(());
+        };
         let started = Instant::now();
+        let mut size = 0;
         let mut read = Vec::new();
-        for found in self.to_read[self.taken..].iter().take(AT_ONCE) {
+        for found in &self.to_read[self.taken..] {
             self.taken += 1;
+            let mut found = found.clone();
             let reading = if found.supported {
-                tags::read(&self.root.join(&found.path))
+                let (reading, bytes) = self.reader.read(&root.path.join(&found.path)).await?;
+                size += bytes;
+                reading
             } else {
                 Err(Failed::Because(Reason::Unsupported))
             };
             let reading = match reading {
                 Ok(mut reading) => {
-                    let beside = found.lyrics.as_ref();
-                    let words =
-                        beside.and_then(|(path, _)| tags::read_lyrics(&self.root.join(path)));
-                    reading.lyrics = words.or(reading.lyrics);
+                    if let Some((path, _)) = &found.lyrics {
+                        match tags::read_lyrics(&root.path.join(path)) {
+                            Ok(words) => reading.lyrics = words.or(reading.lyrics),
+                            // Kept as if there was none: the next scan sees one, and tries again.
+                            Err(_) => {
+                                self.left_out.push((path.clone(), Reason::Refused));
+                                found.lyrics = None;
+                            }
+                        }
+                    }
                     Ok(reading)
                 }
                 Err(Failed::Because(reason)) => {
@@ -141,22 +161,37 @@ impl Plan {
                 }
                 Err(Failed::Gone) => continue,
             };
-            read.push((found.clone(), reading));
-            if started.elapsed() > SLICE {
+            read.push((found, reading));
+            if is_full(read.len(), size, started.elapsed()) {
                 break;
             }
         }
-        save(database, read).await
+        Ok(save(database, read).await?)
     }
 
     async fn finish(&self, database: &PgPool) -> Result<(), sqlx::Error> {
+        // Asked again to the disk, one by one: it may have gone away while the folder was listed or read.
+        let gone = self.gone.iter().filter(|(path, _)| match &self.root {
+            Some(root) => root.lacks(path),
+            None => true,
+        });
+        let gone: Vec<Uuid> = gone.map(|(_, id)| *id).collect();
+        if self
+            .root
+            .as_ref()
+            .is_some_and(|root| !root.is_still_there())
+        {
+            let present = self.present as i32;
+            is_whole(database, Some("absent"), present, present, false).await?;
+            return Ok(());
+        }
         let mut change = database.begin().await?;
         sqlx::query("update files set missing_since = null where id = any($1)")
             .bind(&self.back)
             .execute(&mut *change)
             .await?;
         sqlx::query("update files set missing_since = now() where id = any($1)")
-            .bind(&self.gone)
+            .bind(&gone)
             .execute(&mut *change)
             .await?;
         sqlx::query("delete from left_out")
@@ -183,7 +218,7 @@ impl Plan {
             files = self.files,
             read = self.to_read.len(),
             unreadable = self.unreadable,
-            missing = self.gone.len(),
+            missing = gone.len(),
             back = self.back.len(),
             "the music folder is scanned"
         );
@@ -191,8 +226,16 @@ impl Plan {
     }
 }
 
+fn is_full(files: usize, bytes: usize, elapsed: Duration) -> bool {
+    files >= AT_ONCE || bytes >= LARGEST_BATCH || elapsed > SLICE
+}
+
 /// Compares the folder with the database. `None`: the folder is not whole, this pass changes nothing.
-async fn plan(database: &PgPool, walk: Option<Walk>) -> Result<Option<Plan>, sqlx::Error> {
+async fn plan(
+    database: &PgPool,
+    walk: Option<Walk>,
+    reader: &Path,
+) -> Result<Option<Plan>, sqlx::Error> {
     let rows = sqlx::query(
         "select id, path, size, modified, lyrics_size, lyrics_modified, method,
                 coalesce(problem = 'refused', false) as again, missing_since is not null as missing
@@ -208,9 +251,8 @@ async fn plan(database: &PgPool, walk: Option<Walk>) -> Result<Option<Plan>, sql
         known.insert(from_bytes(row.try_get("path")?), file);
     }
 
-    let absent = walk.is_none();
-    let (root, found, left_out, closed) = match walk {
-        Some(walk) => (walk.root, walk.found, walk.left_out, walk.closed),
+    let (root, found, left_out, closed) = match walk.filter(Walk::is_good) {
+        Some(walk) => (Some(walk.root), walk.found, walk.left_out, walk.closed),
         None => Default::default(),
     };
     let files = found.len();
@@ -227,26 +269,28 @@ async fn plan(database: &PgPool, walk: Option<Walk>) -> Result<Option<Plan>, sql
         }
     }
     let unseen = |path: &PathBuf| path.ancestors().any(|folder| closed.contains(folder));
-    let gone: Vec<Uuid> = known
-        .into_iter()
-        .filter(|(path, file)| !file.missing && !unseen(path))
-        .map(|(_, file)| file.id)
-        .collect();
+    let absent = known.into_iter().filter(|(_, file)| !file.missing);
+    let (hidden, gone): (Vec<_>, Vec<_>) = absent
+        .map(|(path, file)| (path, file.id))
+        .partition(|(path, _)| unseen(path));
 
-    let state = if absent {
+    let state = if root.is_none() {
         Some("absent")
-    } else if files == 0 && closed.is_empty() {
+    } else if files == 0 {
         Some("empty")
     } else if gone.len() * 5 > present {
         Some("incomplete")
     } else {
         None
     };
-    if !is_whole(database, state, gone.len() as i32, present as i32).await? {
+    let (count, of) = (gone.len() as i32, present as i32);
+    if !is_whole(database, state, count, of, !hidden.is_empty()).await? {
         return Ok(None);
     }
     Ok(Some(Plan {
         root,
+        reader: Reader::new(reader.to_owned()),
+        present,
         files,
         to_read,
         taken: 0,
@@ -296,11 +340,15 @@ impl Known {
 
 /// Whether the pass may go on: the folder is whole, or an `admin` accepted what is gone. Says it once when it
 /// begins not to be, and once when it is over.
+///
+/// `unsure`: files that were there are in a folder that cannot be listed. That does not begin an alert, and does
+/// not end one.
 async fn is_whole(
     database: &PgPool,
     state: Option<&'static str>,
     gone: i32,
     known: i32,
+    unsure: bool,
 ) -> Result<bool, sqlx::Error> {
     let mut change = database.begin().await?;
     let open: Option<(i64, Option<i32>)> =
@@ -309,6 +357,7 @@ async fn is_whole(
             .await?;
     let whole = match (state, open) {
         (None, None) => true,
+        (None, Some((_, confirmed))) if unsure && confirmed.is_none_or(|most| gone > most) => false,
         (None, Some((id, _))) => {
             sqlx::query("update folder_alerts set ended_at = now() where id = $1")
                 .bind(id)
@@ -345,7 +394,7 @@ async fn is_whole(
             known,
             "the music folder is absent, empty or incomplete: nothing is changed"
         ),
-        (None, Some(_)) => tracing::info!("the music folder is back"),
+        (None, Some(_)) if whole => tracing::info!("the music folder is back"),
         _ => {}
     }
     Ok(whole)
@@ -369,4 +418,18 @@ pub async fn ask_for_scan(change: &mut PgConnection) -> Result<(), sqlx::Error> 
         .execute(&mut *change)
         .await?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_batch_ends_by_its_files_its_size_or_its_time() {
+        let second = Duration::from_secs(1);
+        assert!(!is_full(AT_ONCE - 1, LARGEST_BATCH - 1, second));
+        assert!(is_full(AT_ONCE, 0, second));
+        assert!(is_full(1, LARGEST_BATCH, second));
+        assert!(is_full(1, 0, SLICE + second));
+    }
 }

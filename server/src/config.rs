@@ -38,7 +38,14 @@ pub struct Config {
     /// `None`: nobody signs in.
     pub login: Option<Login>,
     /// The music folder. `None`: there is nothing to scan.
-    pub music: Option<PathBuf>,
+    pub music: Option<Music>,
+}
+
+#[derive(Debug)]
+pub struct Music {
+    pub folder: PathBuf,
+    /// The program that reads the tags: this one, see `library::reader`. The tests are another program.
+    pub reader: PathBuf,
 }
 
 /// Who signs in, and where. No `Debug`: it holds the addresses of people.
@@ -94,6 +101,11 @@ impl Config {
         let collector = variables.optional("OTEL_EXPORTER_OTLP_ENDPOINT", collector);
         let login = variables.login();
         let music = variables.optional("MELODIE_MUSIC", absolute);
+        let music = music.map(|folder| Music {
+            folder,
+            // This one even when its file was replaced since.
+            reader: "/proc/self/exe".into(),
+        });
 
         match address {
             Some(address) if variables.wrong.is_empty() => Ok(Config {

@@ -18,8 +18,8 @@ http-body-util = "0.1"
 # With aws-lc-rs, as rustls: its other choice brings the crate `rsa`, which has a known flaw and no fix.
 jsonwebtoken = { version = "12", default-features = false, features = ["aws_lc_rs"] }
 libc = "0.2"
-# Without its default feature, which inflates the compressed tags of ID3: a small file could fill the memory.
-lofty = { version = "0.26", default-features = false }
+# It trusts what a file says of its size: it runs in `library::reader`, never in the server itself.
+lofty = "0.26"
 opentelemetry = { version = "0.33", default-features = false, features = ["trace"] }
 opentelemetry-otlp = { version = "0.33", default-features = false, features = ["http-proto", "internal-logs", "reqwest-blocking-client", "trace"] }
 opentelemetry_sdk = { version = "0.33", default-features = false, features = ["trace"] }
@@ -30,7 +30,7 @@ serde_json = "1"
 # Without `macros`: the migrations are listed by each part, and no query needs a database to compile.
 sqlx = { version = "0.9", default-features = false, features = ["migrate", "postgres", "runtime-tokio", "uuid"] }
 time = "0.3"
-tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
+tokio = { version = "1", features = ["io-util", "macros", "net", "process", "rt-multi-thread", "signal", "sync", "time"] }
 tower-http = { version = "0.6", default-features = false, features = ["catch-panic"] }
 tower-sessions = { version = "0.15", default-features = false, features = ["axum-core"] }
 tracing = "0.1"

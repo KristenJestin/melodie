@@ -51,29 +51,67 @@ pub struct Found {
     pub supported: bool,
 }
 
+/// The music folder itself: a disk that goes away leaves nothing in its place, or another folder.
+pub struct Root {
+    /// Without a link in it.
+    pub path: PathBuf,
+    disk: u64,
+    number: u64,
+}
+
+impl Root {
+    fn open(folder: &Path) -> std::io::Result<Root> {
+        let path = std::fs::canonicalize(folder)?;
+        std::fs::read_dir(&path)?;
+        let metadata = std::fs::metadata(&path)?;
+        Ok(Root {
+            path,
+            disk: metadata.dev(),
+            number: metadata.ino(),
+        })
+    }
+
+    pub fn is_still_there(&self) -> bool {
+        Root::open(&self.path).is_ok_and(|now| (now.disk, now.number) == (self.disk, self.number))
+    }
+
+    /// The system says that this file is not there. When it says nothing, nobody knows.
+    pub fn lacks(&self, file: &Path) -> bool {
+        match std::fs::symlink_metadata(self.path.join(file)) {
+            Ok(metadata) => !metadata.is_file(),
+            Err(error) => matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory),
+        }
+    }
+}
+
 /// A walk through the folder, that can stop between two folders and go on.
 pub struct Walk {
-    /// Without a link in it.
-    pub root: PathBuf,
+    pub root: Root,
     folders: Vec<PathBuf>,
     pub found: Vec<Found>,
     pub left_out: Vec<(PathBuf, Reason)>,
-    /// Those that could not be listed: nobody knows what is in them.
+    /// Those that could not be listed, or even looked at: nobody knows what they are or what is in them.
     pub closed: HashSet<PathBuf>,
 }
 
 impl Walk {
     /// `None` when there is no folder there, or not one that can be read.
     pub fn start(folder: &Path) -> Option<Walk> {
-        let root = std::fs::canonicalize(folder).ok()?;
-        std::fs::read_dir(&root).ok()?;
         Some(Walk {
-            root,
+            root: Root::open(folder).ok()?,
             folders: vec![PathBuf::new()],
             found: Vec::new(),
             left_out: Vec::new(),
             closed: HashSet::new(),
         })
+    }
+
+    /// Whether the disk gave something to the end. One that fails gives a folder whose files cannot be looked
+    /// at, one that went away gives folders that are not there.
+    pub fn is_good(&self) -> bool {
+        let refused =
+            self.closed.contains(Path::new("")) || self.found.is_empty() && !self.closed.is_empty();
+        !refused && self.root.is_still_there()
     }
 
     /// Lists one more folder. `false` when there is none left.
@@ -84,10 +122,7 @@ impl Walk {
         match self.list(&folder) {
             // Removed since its parent was listed.
             Err(error) if error.kind() == ErrorKind::NotFound && folder != Path::new("") => {}
-            Err(_) => {
-                self.leave_out(folder.clone(), Reason::Folder);
-                self.closed.insert(folder);
-            }
+            Err(_) => self.close(folder, Reason::Folder),
             Ok(()) => {}
         }
         true
@@ -96,11 +131,17 @@ impl Walk {
     fn list(&mut self, folder: &Path) -> std::io::Result<()> {
         let mut lyrics = HashMap::new();
         let mut files = Vec::new();
-        for entry in std::fs::read_dir(self.root.join(folder))? {
+        for entry in std::fs::read_dir(self.root.path.join(folder))? {
             let entry = entry?;
             let name = entry.file_name();
             let path = folder.join(&name);
-            let kind = entry.file_type()?;
+            let kind = match entry.file_type() {
+                Ok(kind) => kind,
+                Err(error) => {
+                    self.not_seen(path, &error);
+                    continue;
+                }
+            };
             if kind.is_symlink() {
                 self.link(path);
             } else if kind.is_dir() {
@@ -117,8 +158,10 @@ impl Walk {
                 }
                 let stamp = match entry.metadata() {
                     Ok(metadata) => Stamp::of(&metadata),
-                    Err(error) if error.kind() == ErrorKind::NotFound => continue,
-                    Err(error) => return Err(error),
+                    Err(error) => {
+                        self.not_seen(path, &error);
+                        continue;
+                    }
                 };
                 if words {
                     lyrics.insert(path.with_extension(""), (path, stamp));
@@ -140,8 +183,8 @@ impl Walk {
 
     /// A link is not followed. What it leads to inside the folder is listed at its own place; the rest is said.
     fn link(&mut self, path: PathBuf) {
-        let said = match std::fs::canonicalize(self.root.join(&path)) {
-            Ok(target) => match target.strip_prefix(&self.root) {
+        let said = match std::fs::canonicalize(self.root.path.join(&path)) {
+            Ok(target) => match target.strip_prefix(&self.root.path) {
                 Ok(inside) => inside.iter().any(|part| hidden(part.as_bytes())),
                 Err(_) => target.is_dir() || music(extension(&path).as_deref()),
             },
@@ -150,6 +193,18 @@ impl Walk {
         if said {
             self.leave_out(path, Reason::Link);
         }
+    }
+
+    /// One that was listed, and that the system then refuses to describe. It does not stop the others.
+    fn not_seen(&mut self, path: PathBuf, error: &std::io::Error) {
+        if error.kind() != ErrorKind::NotFound {
+            self.close(path, Reason::Refused);
+        }
+    }
+
+    fn close(&mut self, path: PathBuf, reason: Reason) {
+        self.leave_out(path.clone(), reason);
+        self.closed.insert(path);
     }
 
     fn leave_out(&mut self, path: PathBuf, reason: Reason) {
@@ -190,5 +245,30 @@ mod tests {
         ] {
             assert_eq!(hidden(name.as_bytes()), expected, "{name}");
         }
+    }
+
+    /// The folders that are left are then not there, as if they had been deleted.
+    #[test]
+    fn a_disk_that_goes_away_during_the_walk_is_seen() {
+        let around = tempfile::tempdir().unwrap();
+        let music = around.path().join("music");
+        std::fs::create_dir_all(music.join("album")).unwrap();
+        std::fs::write(music.join("one.flac"), "").unwrap();
+        std::fs::write(music.join("album/two.flac"), "").unwrap();
+
+        let mut walk = Walk::start(&music).unwrap();
+        assert!(walk.step());
+        std::fs::rename(&music, around.path().join("away")).unwrap();
+        std::fs::create_dir(&music).unwrap();
+        while walk.step() {}
+        assert_eq!(walk.found.len(), 1);
+        assert!(!walk.is_good());
+        assert!(!walk.root.is_still_there());
+
+        std::fs::remove_dir(&music).unwrap();
+        std::fs::rename(around.path().join("away"), &music).unwrap();
+        assert!(walk.is_good());
+        assert!(!walk.root.lacks(Path::new("album/two.flac")));
+        assert!(walk.root.lacks(Path::new("album/three.flac")));
     }
 }

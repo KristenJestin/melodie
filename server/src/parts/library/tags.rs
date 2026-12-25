@@ -1,5 +1,5 @@
-//! What a music file says of itself. **Untrusted input**: what is read of a file and what is kept of it are
-//! bounded, and a file that makes the library panic is a damaged file.
+//! What a music file says of itself. **Untrusted input**: what is kept of a file is bounded here, and one that
+//! makes the library panic is a damaged file. What it costs to read is bounded by `reader`, which runs this.
 
 use std::error::Error;
 use std::fs::{File, OpenOptions};
@@ -24,6 +24,7 @@ use lofty::ogg::{OpusFile, VorbisFile};
 use lofty::probe::Probe;
 use lofty::tag::{ItemKey, Tag, TagType};
 use lofty::wavpack::WavPackFile;
+use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use super::problems::Reason;
@@ -31,9 +32,8 @@ use super::problems::Reason;
 /// The version of what is done here. Raised, every file is read again by the next scan.
 pub const METHOD: i32 = 1;
 
-/// The largest single tag, a cover aside, and the most read of one file. In bytes.
+/// The largest single value, in bytes. All that a file takes is bounded by `reader`.
 const LARGEST_TAG: usize = 64 << 20;
-const MOST_READ: u64 = 256 << 20;
 /// What is kept: of a value, in bytes; of a name or a title, in characters; of all the tags of a file.
 const LARGEST_VALUE: usize = 64 << 10;
 const LONGEST_NAME: usize = 500;
@@ -55,7 +55,7 @@ const ROLES: [(ItemKey, &str); 11] = [
     (ItemKey::Remixer, "remixer"),
 ];
 
-#[derive(Debug)]
+#[derive(Debug, Serialize, Deserialize)]
 pub struct Reading {
     pub title: Option<String>,
     pub sort_title: Option<String>,
@@ -70,7 +70,7 @@ pub struct Reading {
     pub credits: Vec<Credit>,
     pub album: Option<Album>,
     pub raw: Raw,
-    pub format: &'static str,
+    pub format: String,
     /// In milliseconds.
     pub duration: i32,
     pub bitrate: Option<i32>,
@@ -79,7 +79,7 @@ pub struct Reading {
     pub channels: Option<i32>,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Serialize, Deserialize)]
 pub struct Album {
     pub release: Option<Uuid>,
     pub title: String,
@@ -88,21 +88,21 @@ pub struct Album {
     pub artists: Vec<Person>,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Serialize, Deserialize)]
 pub struct Credit {
     pub person: Person,
-    pub role: &'static str,
+    pub role: String,
     pub detail: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Person {
     pub name: String,
     pub mbid: Option<Uuid>,
     pub sort_name: Option<String>,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Serialize, Deserialize)]
 pub enum Failed {
     /// It is not there any more: the next scan will say so.
     Gone,
@@ -123,69 +123,88 @@ pub fn read(path: &Path) -> Result<Reading, Failed> {
     if !file.metadata().is_ok_and(|metadata| metadata.is_file()) {
         return Err(Failed::Gone);
     }
-    // For this thread, which may be another one each time.
+    read_from(file, path).map_err(Failed::Because)
+}
+
+fn read_from(file: impl Read + Seek, path: &Path) -> Result<Reading, Reason> {
     apply_global_options(
         GlobalOptions::new()
             .allocation_limit(LARGEST_TAG)
             .preserve_format_specific_items(false),
     );
-    let mut reader = BufReader::new(Bounded {
-        file,
-        left: MOST_READ,
-        failed: false,
-    });
-    let read = catch_unwind(AssertUnwindSafe(|| parse(&mut reader, path)));
-    let bounded = reader.get_ref();
+    let mut source = Source::new(file).map_err(|_| Reason::Refused)?;
+    let read = catch_unwind(AssertUnwindSafe(|| parse(&mut source, path)));
     match read {
-        Ok(Ok(reading)) => Ok(reading),
-        _ if bounded.failed => Err(Failed::Because(Reason::Refused)),
-        _ if bounded.left == 0 => Err(Failed::Because(Reason::TooLarge)),
-        Ok(Err(error)) if over_the_limit(&error) => Err(Failed::Because(Reason::TooLarge)),
-        _ => Err(Failed::Because(Reason::Damaged)),
+        // Even when something was read: the library keeps some errors for itself, and what they cost is unknown.
+        _ if source.failed => Err(Reason::Refused),
+        Ok(Ok(Some(reading))) => Ok(reading),
+        Ok(Ok(None)) => Err(Reason::Unsupported),
+        Ok(Err(error)) if over_the_limit(&error) => Err(Reason::TooLarge),
+        _ => Err(Reason::Damaged),
     }
 }
 
-/// The words of a `.lrc`. `None` when there are none, or when it cannot be read.
-pub fn read_lyrics(path: &Path) -> Option<String> {
+/// The words of a `.lrc`. `None` when it holds none.
+pub fn read_lyrics(path: &Path) -> std::io::Result<Option<String>> {
     let file = OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-        .open(path)
-        .ok()?;
+        .open(path)?;
     let mut bytes = Vec::new();
-    file.take(LARGEST_VALUE as u64)
-        .read_to_end(&mut bytes)
-        .ok()?;
+    file.take(LARGEST_VALUE as u64).read_to_end(&mut bytes)?;
     let words = String::from_utf8_lossy(&bytes);
     let words = without_nul(words.trim_start_matches('\u{feff}').trim());
-    (!words.is_empty()).then(|| cut(&words, LARGEST_VALUE).to_owned())
+    Ok((!words.is_empty()).then(|| cut(&words, LARGEST_VALUE).to_owned()))
 }
 
-/// A file read up to a limit, that remembers whether the system failed to give it.
-struct Bounded {
-    file: File,
-    left: u64,
+/// A file that remembers whether the system failed to give it. The library moves in it at each frame of some
+/// formats: what was read ahead is kept when the place asked for is in it.
+struct Source<R> {
+    file: BufReader<R>,
+    size: u64,
+    position: u64,
     failed: bool,
 }
 
-impl Read for Bounded {
+impl<R: Read + Seek> Source<R> {
+    fn new(mut file: R) -> std::io::Result<Source<R>> {
+        let size = file.seek(SeekFrom::End(0))?;
+        file.seek(SeekFrom::Start(0))?;
+        Ok(Source {
+            file: BufReader::new(file),
+            size,
+            position: 0,
+            failed: false,
+        })
+    }
+}
+
+impl<R: Read> Read for Source<R> {
     fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
-        if self.left == 0 {
-            return Err(std::io::Error::other("too much to read"));
-        }
-        let most = buffer.len().min(self.left as usize);
-        let read = self.file.read(&mut buffer[..most]);
+        let read = self.file.read(buffer);
         match &read {
-            Ok(read) => self.left -= *read as u64,
+            Ok(read) => self.position += *read as u64,
             Err(error) => self.failed |= error.kind() != ErrorKind::Interrupted,
         }
         read
     }
 }
 
-impl Seek for Bounded {
+impl<R: Read + Seek> Seek for Source<R> {
     fn seek(&mut self, to: SeekFrom) -> std::io::Result<u64> {
-        self.file.seek(to)
+        let place = match to {
+            SeekFrom::Start(place) => Some(place),
+            SeekFrom::Current(by) => self.position.checked_add_signed(by),
+            SeekFrom::End(by) => self.size.checked_add_signed(by),
+        };
+        let place = place
+            .filter(|place| i64::try_from(*place).is_ok())
+            .ok_or(ErrorKind::InvalidInput)?;
+        let moved = self.file.seek_relative(place as i64 - self.position as i64);
+        self.failed |= moved.is_err();
+        moved?;
+        self.position = place;
+        Ok(place)
     }
 }
 
@@ -200,17 +219,35 @@ fn over_the_limit(error: &FileParseError) -> bool {
     false
 }
 
-fn parse(reader: &mut BufReader<Bounded>, path: &Path) -> Result<Reading, FileParseError> {
+/// `None`: it is music, that the library does not read.
+fn parse<R: Read + Seek>(
+    reader: &mut Source<R>,
+    path: &Path,
+) -> Result<Option<Reading>, FileParseError> {
     // By what it holds, else by its name.
     let kind = Probe::new(&mut *reader).guess_file_type()?.file_type();
-    let kind = kind.or_else(|| FileType::from_path(path));
     reader.seek(SeekFrom::Start(0))?;
+    if kind.is_none() {
+        let mut first = [0; 4];
+        let read = reader.read(&mut first)?;
+        // An Ogg that holds neither Vorbis nor Opus: FLAC, most often.
+        if &first[..read] == b"OggS" {
+            return Ok(None);
+        }
+        reader.seek(SeekFrom::Start(0))?;
+    }
+    let kind = kind.or_else(|| FileType::from_path(path));
 
     let options = ParseOptions::new().read_cover_art(false);
+    // For Vorbis comments alone. In ID3 and MP4, the library brings the old names to those of today, and finds
+    // the date, the genre and the people by these.
+    let as_written = ParseOptions::new()
+        .read_cover_art(false)
+        .implicit_conversions(false);
     let mut raw = Raw::default();
     let (format, file): (_, TaggedFile) = match kind {
         Some(FileType::Flac) => {
-            let file = FlacFile::read_from(reader, options)?;
+            let file = FlacFile::read_from(reader, as_written)?;
             raw.vorbis(file.vorbis_comments());
             raw.id3(file.id3v2());
             ("flac", file.into())
@@ -238,12 +275,12 @@ fn parse(reader: &mut BufReader<Bounded>, path: &Path) -> Result<Reading, FilePa
             (format, file.into())
         }
         Some(FileType::Vorbis) => {
-            let file = VorbisFile::read_from(reader, options)?;
+            let file = VorbisFile::read_from(reader, as_written)?;
             raw.vorbis(Some(file.vorbis_comments()));
             ("vorbis", file.into())
         }
         Some(FileType::Opus) => {
-            let file = OpusFile::read_from(reader, options)?;
+            let file = OpusFile::read_from(reader, as_written)?;
             raw.vorbis(Some(file.vorbis_comments()));
             ("opus", file.into())
         }
@@ -263,7 +300,8 @@ fn parse(reader: &mut BufReader<Bounded>, path: &Path) -> Result<Reading, FilePa
             raw.ape(file.ape());
             ("wavpack", file.into())
         }
-        _ => return Err(std::io::Error::other("not a format that is read").into()),
+        Some(_) => return Ok(None),
+        None => return Err(std::io::Error::other("nothing that is known").into()),
     };
     // Those that have no name of their own for what they hold.
     for tag in file.tags() {
@@ -274,13 +312,14 @@ fn parse(reader: &mut BufReader<Bounded>, path: &Path) -> Result<Reading, FilePa
             raw.positions(tag);
         }
     }
-    Ok(reading(format, &file, raw))
+    Ok(Some(reading(format, &file, raw)))
 }
 
 /// Every tag of a file, as it names them. The value is `None` for what is not text.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Serialize, Deserialize)]
 pub struct Raw {
     pub tags: Vec<(String, Option<String>)>,
+    #[serde(skip)]
     size: usize,
 }
 
@@ -481,8 +520,12 @@ fn names(values: Vec<&str>) -> Vec<String> {
 
 fn reading(format: &'static str, file: &TaggedFile, raw: Raw) -> Reading {
     let mut tags: Vec<&Tag> = file.tags().iter().collect();
-    // What each format prefers, but for the RIFF chunks and ID3v1, which cut and lose what they hold.
-    tags.sort_by_key(|tag| tag.tag_type() != file.primary_tag_type());
+    // What each format prefers, and last the RIFF chunks and ID3v1, which cut and lose what they hold.
+    tags.sort_by_key(|tag| match tag.tag_type() {
+        TagType::Id3v1 | TagType::RiffInfo => 2,
+        kind if kind == file.primary_tag_type() => 0,
+        _ => 1,
+    });
     let tags = Tags(tags);
 
     let mut credits: Vec<Credit> = tags
@@ -495,7 +538,7 @@ fn reading(format: &'static str, file: &TaggedFile, raw: Raw) -> Reading {
         .into_iter()
         .map(|person| Credit {
             person,
-            role: "artist",
+            role: "artist".to_owned(),
             detail: None,
         })
         .collect();
@@ -554,7 +597,7 @@ fn reading(format: &'static str, file: &TaggedFile, raw: Raw) -> Reading {
         credits,
         album,
         raw,
-        format,
+        format: format.to_owned(),
         duration: i32::try_from(sound.duration().as_millis()).unwrap_or(i32::MAX),
         bitrate: sound
             .audio_bitrate()
@@ -573,7 +616,7 @@ fn credit(name: String, role: &'static str, detail: Option<String>) -> Credit {
             mbid: None,
             sort_name: None,
         },
-        role,
+        role: role.to_owned(),
         detail,
     }
 }
@@ -605,6 +648,8 @@ fn without_nul(value: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::io::Cursor;
+
     use lofty::tag::{ItemValue, TagItem};
 
     use super::*;
@@ -662,6 +707,74 @@ mod tests {
             ]),
             [is("A feat. B", false)]
         );
+    }
+
+    /// A disk that fails after so many bytes.
+    struct Failing {
+        file: Cursor<Vec<u8>>,
+        from: u64,
+    }
+
+    impl Read for Failing {
+        fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+            let left = self.from.saturating_sub(self.file.position());
+            if left == 0 {
+                return Err(std::io::Error::other("an invented failure"));
+            }
+            let most = buffer.len().min(left as usize);
+            self.file.read(&mut buffer[..most])
+        }
+    }
+
+    impl Seek for Failing {
+        fn seek(&mut self, to: SeekFrom) -> std::io::Result<u64> {
+            self.file.seek(to)
+        }
+    }
+
+    /// The library finds the duration on the last page, and says nothing when it cannot read it.
+    #[test]
+    fn a_disk_that_fails_at_the_end_of_a_file_is_not_a_duration_of_zero() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("sound.ogg");
+        let made = std::process::Command::new("ffmpeg")
+            .args(["-nostdin", "-v", "error", "-f", "lavfi"])
+            .args(["-i", "sine=duration=5", "-c:a", "libvorbis"])
+            .arg(&path)
+            .status()
+            .expect("the tests need the program `ffmpeg`");
+        assert!(made.success());
+        let sound = std::fs::read(&path).unwrap();
+        let size = sound.len() as u64;
+        let read = |from| {
+            let file = Cursor::new(sound.clone());
+            read_from(Failing { file, from }, &path).map(|reading| reading.duration > 0)
+        };
+        assert_eq!(read(u64::MAX), Ok(true));
+        assert_eq!(read(size - 10), Err(Reason::Refused));
+    }
+
+    /// What was read ahead serves again, and the place is the right one.
+    #[test]
+    fn a_move_in_a_file_gives_what_is_there() {
+        let bytes: Vec<u8> = (0..60_000_u32).map(|it| (it % 251) as u8).collect();
+        let mut source = Source::new(Cursor::new(bytes.clone())).unwrap();
+        for (to, place) in [
+            (SeekFrom::Start(10), 10),
+            (SeekFrom::Current(7), 18),
+            (SeekFrom::Current(-5), 14),
+            (SeekFrom::Start(50_000), 50_000),
+            (SeekFrom::Current(-20_000), 30_001),
+            (SeekFrom::End(-1), 59_999),
+        ] {
+            assert_eq!(source.seek(to).unwrap(), place);
+            assert_eq!(source.stream_position().unwrap(), place);
+            let mut byte = [0];
+            source.read_exact(&mut byte).unwrap();
+            assert_eq!(byte[0], bytes[place as usize], "at {place}");
+        }
+        assert!(source.seek(SeekFrom::Current(-60_001)).is_err());
+        assert!(!source.failed);
     }
 
     #[test]

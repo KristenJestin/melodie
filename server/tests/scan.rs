@@ -19,7 +19,7 @@ use common::music::{
     nested_chapters, opus_with_comments, rights,
 };
 use common::postgres::Database;
-use common::program::{Program, answer, get, send};
+use common::program::{PROGRAM, Program, answer, get, send};
 use common::{DOOR, Invented};
 use melodie_server::config::Config;
 use melodie_server::{Server, parts, telemetry};
@@ -53,6 +53,16 @@ const MISSING: &str = "select count(*) from files where missing_since is not nul
 const ALERTS: &str = "select count(*) from folder_alerts";
 const OPEN_ALERTS: &str = "select count(*) from folder_alerts where ended_at is null";
 
+/// The server reads the tags with its own program. Here it is the one of the tests, which cannot.
+fn config(variables: impl Fn(&str) -> Option<OsString>) -> Config {
+    let mut config =
+        Config::read(variables).unwrap_or_else(|wrong| panic!("wrong variables: {wrong:?}"));
+    if let Some(music) = &mut config.music {
+        music.reader = PROGRAM.into();
+    }
+    config
+}
+
 /// The server in this program, with a database of its own.
 struct Running {
     address: SocketAddr,
@@ -79,11 +89,10 @@ impl Running {
             ),
         ];
         variables.extend(music.map(|folder| ("MELODIE_MUSIC", OsString::from(folder))));
-        let config = Config::read(|name| {
+        let config = config(|name| {
             let known = variables.iter().find(|(known, _)| *known == name);
             known.map(|(_, value)| value.clone())
-        })
-        .unwrap_or_else(|wrong| panic!("{wrong:?}"));
+        });
         let server = Server::start(config, parts::all(), Arc::new(Invented))
             .await
             .unwrap_or_else(|error| panic!("{error}"));
@@ -1433,8 +1442,7 @@ async fn probable_duplicates_are_listed() {
 #[test]
 #[ignore = "started by other tests"]
 fn process_with_the_scan() {
-    let config = Config::read(|name| std::env::var_os(name))
-        .unwrap_or_else(|wrong| panic!("wrong variables: {wrong:?}"));
+    let config = config(|name| std::env::var_os(name));
     let _telemetry = telemetry::Telemetry::start(&config.telemetry);
     Runtime::new().unwrap().block_on(async {
         let server = Server::start(config, parts::all(), Arc::new(Invented))

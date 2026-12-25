@@ -2,6 +2,7 @@
 
 mod folder;
 mod problems;
+pub mod reader;
 mod save;
 mod scan;
 mod tags;

@@ -18,16 +18,16 @@ use crate::problem::Problem;
 const MOST: i64 = 500;
 
 /// Why a file was not read. The names are kept in the database.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum Reason {
     /// What it holds is not what its name says, or is broken. Read again once it changes.
     Damaged,
-    /// Its tags are larger than what is accepted.
+    /// Reading its tags takes more memory or more time than what is accepted. Read again once it changes.
     TooLarge,
     /// The system does not give it: its rights, or the disk. Tried again at each scan.
     Refused,
-    /// Music of a format that is not played.
+    /// Music of a format that is not read.
     Unsupported,
     /// A link that leaves the music folder, or that leads nowhere: links are not followed.
     Link,
