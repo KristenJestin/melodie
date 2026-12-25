@@ -193,14 +193,16 @@ async fn run(program: &Path, file: Option<&Path>) -> Result<Result<String, Faile
     Ok(Err(Failed::Because(reason)))
 }
 
-/// The hash in a line like `0, 3211, 4235ce…`: the stream, its size, its hash. Without any sound, all the files
-/// would have the same.
+/// The hash of nothing. Files without any sound would all have it.
+const EMPTY: &str = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+
+/// The hash at the end of a line: `0, 3211, 4235ce…` from `ffmpeg` 9, `0,a,SHA256=4235ce…` from those before.
 fn sum(line: &str) -> Option<String> {
-    let mut parts = line.split(',').map(str::trim);
-    let (_, size, sum) = (parts.next()?, parts.next()?, parts.next()?);
-    let size: u64 = size.parse().ok()?;
+    let (_, sum) = line.rsplit_once(',')?;
+    let sum = sum.trim();
+    let sum = sum.strip_prefix("SHA256=").unwrap_or(sum);
     let whole = sum.len() == 64 && sum.bytes().all(|it| it.is_ascii_hexdigit());
-    (size > 0 && whole).then(|| sum.to_owned())
+    (whole && sum != EMPTY).then(|| sum.to_owned())
 }
 
 #[cfg(test)]
@@ -210,12 +212,12 @@ mod tests {
     #[test]
     fn only_the_hash_of_a_sound_is_taken() {
         let hash = "4235ceade3dcc6091f2d44928c195cbd33d9b027946d246eaf74647ce4b7c915";
-        assert_eq!(
-            sum(&format!("0,        3211, {hash}")).as_deref(),
-            Some(hash)
-        );
-        assert_eq!(sum(&format!("0,           0, {hash}")), None);
-        for line in ["", "#stream#, size, hash", "0, 3211, 4235"] {
+        for start in ["0,        3211, ", "0,a,SHA256="] {
+            assert_eq!(sum(&format!("{start}{hash}")).as_deref(), Some(hash));
+            assert_eq!(sum(&format!("{start}{EMPTY}")), None);
+            assert_eq!(sum(&format!("{start}4235")), None);
+        }
+        for line in ["", "#stream#, size, hash"] {
             assert_eq!(sum(line), None, "{line:?}");
         }
     }
