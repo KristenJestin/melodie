@@ -177,10 +177,10 @@ async fn a_handler_receives_the_account_and_its_role() {
     assert_eq!(nobody.headers["www-authenticate"], "Bearer");
 }
 
-/// With the sign-in `main.rs` gives, in place of the one of the tests.
+/// With the sign-in `main.rs` gives, in place of the one of the tests, and no login provider configured.
 #[tokio::test]
-async fn nobody_gets_into_the_built_server() {
-    let server = server(part(), Arc::new(sign_in::Nobody));
+async fn nobody_gets_into_the_built_server_without_a_provider() {
+    let server = server(part(), Arc::new(sign_in::Accounts));
     for route in ["/v1/mine/7", "/v1/admin/engine"] {
         let request = Request::get(route)
             .header(DOOR, "admin")
@@ -302,13 +302,14 @@ impl std::io::Write for Log {
 
 #[tokio::test]
 async fn info_needs_no_sign_in() {
-    let server = server(Part::default(), Arc::new(sign_in::Nobody));
+    let server = server(Part::default(), Arc::new(sign_in::Accounts));
     let info = ask(&server, from(None, "GET", "/v1/info")).await;
     assert_eq!(info.status, StatusCode::OK);
     let said = info.json();
     let mut names: Vec<&String> = said.as_object().unwrap().keys().collect();
     names.sort();
     assert_eq!(names, ["api", "history", "login", "min_client", "version"]);
+    assert!(said["login"].is_null(), "no provider is configured");
     assert_eq!(
         ask(&server, from(None, "GET", "/healthz")).await.status,
         StatusCode::OK
@@ -318,7 +319,7 @@ async fn info_needs_no_sign_in() {
 /// No database here: the server is alive and not able to answer.
 #[tokio::test]
 async fn without_its_database_the_server_is_not_ready() {
-    let server = server(Part::default(), Arc::new(sign_in::Nobody));
+    let server = server(Part::default(), Arc::new(sign_in::Accounts));
     let answer = ask(&server, from(None, "GET", "/readyz")).await;
     answer.is_problem(503, "unavailable");
     let names = ["code", "status", "title"];

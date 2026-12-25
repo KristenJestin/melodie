@@ -1,0 +1,317 @@
+//! The login provider, asked over HTTPS: where it signs people in, its keys, the exchange of a code. And
+//! what its tokens say, once they are checked.
+
+use std::sync::{Arc, RwLock};
+use std::time::{Duration, Instant};
+
+use jsonwebtoken::errors::ErrorKind;
+use jsonwebtoken::jwk::{Jwk, JwkSet};
+use jsonwebtoken::{AlgorithmFamily, DecodingKey, Header, Validation, decode, decode_header};
+use reqwest::redirect::Policy;
+use reqwest::{Certificate, Client};
+use serde::Deserialize;
+use serde::de::DeserializeOwned;
+use serde_json::Value;
+use tokio::sync::Mutex;
+use url::Url;
+
+use super::{Error, Refusal};
+use crate::config::Login;
+
+/// How long what the provider published is used without asking again: a key it withdrew is refused after
+/// that.
+const FRESH: Duration = Duration::from_secs(60 * 60);
+/// Between two questions, whatever comes: a token can name any key it likes.
+const PAUSE: Duration = Duration::from_secs(5);
+const PATIENCE: Duration = Duration::from_secs(5);
+
+pub struct Provider {
+    pub login: Login,
+    known: RwLock<Option<Arc<Known>>>,
+    /// Held by the one request that asks the provider: when it did so last.
+    asked: Mutex<Option<Instant>>,
+}
+
+/// Without what the configuration holds.
+impl std::fmt::Debug for Provider {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Provider")
+    }
+}
+
+/// What the provider publishes.
+pub struct Known {
+    pub authorization: Url,
+    token: String,
+    keys: JwkSet,
+    client: Client,
+    since: Instant,
+}
+
+/// Its page `/.well-known/openid-configuration`.
+#[derive(Deserialize)]
+struct Document {
+    issuer: String,
+    authorization_endpoint: Url,
+    token_endpoint: String,
+    jwks_uri: String,
+}
+
+/// Who a token speaks of.
+pub struct Person {
+    pub subject: String,
+    /// In lower case, and only if the provider says it is verified.
+    pub verified_email: Option<String>,
+    pub email: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct Claims {
+    sub: String,
+    azp: Option<String>,
+    nonce: Option<String>,
+    typ: Option<String>,
+    email: Option<String>,
+    /// `true` and nothing that looks like it.
+    #[serde(default)]
+    email_verified: Value,
+    /// The token is bound to a key its bearer has to prove, which nobody asks for here.
+    cnf: Option<Value>,
+}
+
+impl Provider {
+    pub fn new(login: Login) -> Provider {
+        Provider {
+            login,
+            known: RwLock::default(),
+            asked: Mutex::default(),
+        }
+    }
+
+    /// What the provider publishes, asked again when it is old or does not hold the key named. When the
+    /// provider does not answer, what was known still serves: a token is good until it expires.
+    pub(super) async fn known(&self, key: Option<&str>) -> Result<Arc<Known>, Error> {
+        let read = || self.known.read().expect("nothing panics with it").clone();
+        let enough = |known: &Option<Arc<Known>>| {
+            known.as_ref().is_some_and(|known| {
+                known.since.elapsed() < FRESH
+                    && key.is_none_or(|key| known.keys.find(key).is_some())
+            })
+        };
+        let known = read();
+        if enough(&known) {
+            return known.ok_or(Error::Unreachable);
+        }
+        let mut asked = self.asked.lock().await;
+        // Another request may have asked meanwhile.
+        if !enough(&read()) && asked.is_none_or(|asked| asked.elapsed() > PAUSE) {
+            let answer = self.ask().await;
+            *asked = Some(Instant::now());
+            match answer {
+                Ok(known) => {
+                    *self.known.write().expect("nothing panics with it") = Some(Arc::new(known));
+                }
+                Err(cause) => tracing::warn!(cause, "the login provider cannot be asked"),
+            }
+        }
+        read().ok_or(Error::Unreachable)
+    }
+
+    async fn ask(&self) -> Result<Known, String> {
+        let client = Client::builder()
+            .https_only(true)
+            .redirect(Policy::none())
+            .timeout(PATIENCE)
+            .tls_certs_merge(self.authorities()?)
+            .build()
+            .map_err(described)?;
+        let issuer = &self.login.issuer;
+        let page = format!(
+            "{}/.well-known/openid-configuration",
+            issuer.trim_end_matches('/')
+        );
+        let document: Document = read(&client, &page).await?;
+        // To the letter (OpenID Connect Discovery, 4.3).
+        if document.issuer != *issuer {
+            return Err(
+                "it does not name itself as MELODIE_LOGIN_ISSUER does, perhaps for a final /"
+                    .to_owned(),
+            );
+        }
+        if document.authorization_endpoint.scheme() != "https" {
+            return Err("its login page is not over HTTPS".to_owned());
+        }
+        Ok(Known {
+            authorization: document.authorization_endpoint,
+            token: document.token_endpoint,
+            keys: read(&client, &document.jwks_uri).await?,
+            client,
+            since: Instant::now(),
+        })
+    }
+
+    /// Read each time, so that one added while the server runs is taken.
+    fn authorities(&self) -> Result<Vec<Certificate>, String> {
+        let Some(folder) = &self.login.authorities else {
+            return Ok(Vec::new());
+        };
+        let unreadable = |_| "the folder of MELODIE_LOGIN_AUTHORITIES cannot be read".to_owned();
+        let mut authorities = Vec::new();
+        for file in std::fs::read_dir(folder).map_err(unreadable)? {
+            let path = file.map_err(unreadable)?.path();
+            if !path
+                .extension()
+                .is_some_and(|kind| kind == "crt" || kind == "pem")
+            {
+                continue;
+            }
+            let read = std::fs::read(&path).ok();
+            let certificates = read.and_then(|pem| Certificate::from_pem_bundle(&pem).ok());
+            authorities.extend(certificates.ok_or(
+                "a file of MELODIE_LOGIN_AUTHORITIES cannot be read, or is not a certificate",
+            )?);
+        }
+        Ok(authorities)
+    }
+
+    /// Gives the code back to the provider and reads who came. The other tokens it answers are dropped: the
+    /// server asks it nothing in the name of a person.
+    pub(super) async fn exchange(
+        &self,
+        code: &str,
+        verifier: &str,
+        nonce: &str,
+    ) -> Result<Person, Error> {
+        #[derive(Deserialize)]
+        struct Tokens {
+            id_token: String,
+        }
+        let known = self.known(None).await?;
+        let sent = known
+            .client
+            .post(&known.token)
+            .form(&[
+                ("grant_type", "authorization_code"),
+                ("code", code),
+                ("redirect_uri", self.return_address().as_str()),
+                ("client_id", self.login.client.as_str()),
+                ("code_verifier", verifier),
+            ])
+            .send()
+            .await;
+        let unreachable = |error: reqwest::Error| {
+            tracing::warn!(cause = described(error), "the exchange of a code failed");
+            Error::Unreachable
+        };
+        let answer = sent.map_err(unreachable)?;
+        if answer.status().is_client_error() {
+            return Err(Error::Refused(Refusal::Code));
+        }
+        let answer = answer.error_for_status().map_err(unreachable)?;
+        let tokens: Tokens = answer.json().await.map_err(unreachable)?;
+        let (_, claims) = self.check(&tokens.id_token).await?;
+        if claims.nonce.as_deref() != Some(nonce) {
+            return Err(Error::Refused(Refusal::Nonce));
+        }
+        Ok(claims.into())
+    }
+
+    /// Where the provider sends the browser back.
+    pub fn return_address(&self) -> String {
+        format!("{}/v1/sign-in/return", self.login.origin)
+    }
+
+    /// Who an application speaks for. An id token says who somebody is and opens nothing: an access token
+    /// says what it is in its header (RFC 9068) or, for the providers before it, in its claims.
+    pub(super) async fn bearer(&self, token: &str) -> Result<Person, Error> {
+        let (header, claims) = self.check(token).await?;
+        let named = header.typ.as_deref().unwrap_or_default();
+        let access = matches!(
+            named.to_ascii_lowercase().as_str(),
+            "at+jwt" | "application/at+jwt"
+        ) || claims.typ.as_deref() == Some("Bearer");
+        if !access || claims.cnf.is_some() {
+            return Err(Error::Refused(Refusal::Token));
+        }
+        Ok(claims.into())
+    }
+
+    /// Signature, issuer, audience and dates. The key says which signatures are taken, never the token.
+    async fn check(&self, token: &str) -> Result<(Header, Claims), Error> {
+        let header = decode_header(token).map_err(refused)?;
+        let known = self.known(header.kid.as_deref()).await?;
+        let key = match &header.kid {
+            Some(id) => known.keys.find(id),
+            None => match known.keys.keys.as_slice() {
+                [only] => Some(only),
+                _ => None,
+            },
+        };
+        let key = key
+            .and_then(public)
+            .ok_or(Error::Refused(Refusal::Signature))?;
+        let mut validation = Validation::new_for_family(key.family());
+        validation.validate_nbf = true;
+        validation.set_issuer(&[&self.login.issuer]);
+        validation.set_audience(&[&self.login.client]);
+        validation.set_required_spec_claims(&["exp", "iss", "aud", "sub"]);
+        let token = decode::<Claims>(token, &key, &validation).map_err(refused)?;
+        // Made for another client, even if it names this one too.
+        let azp = token.claims.azp.as_deref();
+        if azp.is_some_and(|azp| azp != self.login.client) {
+            return Err(Error::Refused(Refusal::Audience));
+        }
+        if token.claims.sub.is_empty() {
+            return Err(Error::Refused(Refusal::Token));
+        }
+        Ok((token.header, token.claims))
+    }
+}
+
+/// A key that anybody may know. A provider that published a secret one would let anybody sign.
+fn public(key: &Jwk) -> Option<DecodingKey> {
+    let key = DecodingKey::from_jwk(key).ok()?;
+    (key.family() != AlgorithmFamily::Hmac).then_some(key)
+}
+
+fn refused(error: jsonwebtoken::errors::Error) -> Error {
+    Error::Refused(match error.kind() {
+        ErrorKind::InvalidSignature | ErrorKind::InvalidAlgorithm => Refusal::Signature,
+        ErrorKind::InvalidIssuer => Refusal::Issuer,
+        ErrorKind::InvalidAudience => Refusal::Audience,
+        ErrorKind::ExpiredSignature => Refusal::Expired,
+        _ => Refusal::Token,
+    })
+}
+
+impl From<Claims> for Person {
+    fn from(claims: Claims) -> Person {
+        // ASCII alone, as the configuration.
+        let email = claims.email.map(|email| email.to_ascii_lowercase());
+        Person {
+            subject: claims.sub,
+            verified_email: email
+                .clone()
+                .filter(|_| claims.email_verified == Value::Bool(true)),
+            email,
+        }
+    }
+}
+
+async fn read<T: DeserializeOwned>(client: &Client, address: &str) -> Result<T, String> {
+    let answer = client.get(address).send().await.map_err(described)?;
+    let answer = answer.error_for_status().map_err(described)?;
+    answer.json().await.map_err(described)
+}
+
+/// The whole chain, where the reason is, without the address asked.
+fn described(error: reqwest::Error) -> String {
+    let error = error.without_url();
+    let mut said = error.to_string();
+    let mut cause = std::error::Error::source(&error);
+    while let Some(error) = cause {
+        said = format!("{said}: {error}");
+        cause = error.source();
+    }
+    said
+}

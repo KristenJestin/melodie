@@ -93,11 +93,15 @@ struct Login {
 /// Which server this is, and where to sign in.
 #[utoipa::path(get, path = "/v1/info", security(()), responses((status = 200, description = "The server", body = Info)))]
 async fn info(State(app): State<App>) -> Json<Info> {
+    let login = app.login.as_deref().map(|provider| Login {
+        issuer: provider.login.issuer.clone(),
+        client_id: provider.login.client.clone(),
+    });
     Json(Info {
         version: VERSION,
         api: API,
         min_client: MIN_CLIENT,
         history: app.history,
-        login: None,
+        login,
     })
 }

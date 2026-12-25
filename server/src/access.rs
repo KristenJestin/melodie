@@ -23,6 +23,7 @@ use serde_json::{Value, json};
 use utoipa::openapi::OpenApi;
 use uuid::Uuid;
 
+use crate::parts::App;
 use crate::problem::Problem;
 
 const ADMIN: &str = "/v1/admin/";
@@ -57,6 +58,7 @@ pub trait SignIn: Send + Sync {
     /// `None`: from no account.
     fn account<'a>(
         &'a self,
+        app: &'a App,
         request: &'a Parts,
     ) -> Pin<Box<dyn Future<Output = Result<Option<Account>, Problem>> + Send + 'a>>;
 }
@@ -114,6 +116,7 @@ impl Rules {
 
 #[derive(Clone)]
 pub struct Gate {
+    pub app: App,
     pub rules: Arc<Rules>,
     pub sign_in: Arc<dyn SignIn>,
 }
@@ -130,7 +133,7 @@ pub async fn gate(State(gate): State<Gate>, request: Request, next: Next) -> Res
         return next.run(request).await;
     }
     let (mut parts, body) = request.into_parts();
-    let account = match gate.sign_in.account(&parts).await {
+    let account = match gate.sign_in.account(&gate.app, &parts).await {
         Ok(Some(account)) => account,
         Ok(None) => return Problem::UNAUTHORIZED.into_response(),
         Err(problem) => return problem.into_response(),

@@ -105,11 +105,21 @@ and audited; any standard provider is accepted). `melodie-server` stores no pass
 
 - Applications are one public client: return to a loopback address with a free port on a computer
   (RFC 8252), to a private scheme on Android, distinct from the `melodie:` addresses. The token is in the keyring (Secret Service, Keystore).
-- The web pages: the server does the exchange and keeps the tokens; the browser only holds a session
-  cookie (`HttpOnly`, `Secure`, `SameSite=Strict`), held by `tower-sessions` in the server's
-  database. Requests that change something, and the
-  WebSocket, also check `Origin`.
-- Only the accounts allowed in the server's configuration get in.
+- The web pages: `GET /v1/sign-in` sends the browser to the provider, which sends it back to
+  `/v1/sign-in/return`; the server does the exchange (PKCE, `state`, `nonce`), reads who came and drops the tokens.
+  The browser only holds a session cookie (`HttpOnly`, `Secure`, `SameSite=Strict`), held by `tower-sessions` in the
+  server's database, for 7 days from the sign-in, whatever is done since. `POST /v1/sign-out` ends the session, not the
+  one of the provider. Requests that change something, and the WebSocket, also check `Origin`.
+- **The limit of it**: the server does not ask the provider again during these 7 days. Somebody disabled at the provider
+  keeps the web pages until then, 7 days at most. To cut them before, take their address out of `MELODIE_ACCOUNTS` and restart the server.
+- During the sign-in, a second cookie holds the `state`, for 10 minutes. It is `SameSite=Lax`: a browser keeps a strict
+  one to itself when it comes back from another site.
+- An application sends an access token, which has to say what it is (`at+jwt` in its header, or `typ: Bearer` in its
+  claims). An id token opens nothing.
+- Only the accounts allowed in the server's configuration get in, named there by their e-mail address. The first one is
+  the `admin`. The address counts at the first sign-in only, and only if the provider says it is verified; the account
+  then belongs to that `sub` of that provider, whatever its address becomes. An account taken out of the configuration
+  is refused at the first request after the restart that reads it, even with a web session still open.
 - A device registers itself `{id, name, kind}`, `kind` being `computer`, `phone` or `web`.
   `DELETE /v1/devices/{id}` closes its connection and refuses it. A lost device is also revoked at the
   provider. **To check** with a real Rauthy, before relying on it: revoking a single device or all those of the
@@ -126,6 +136,7 @@ and audited; any standard provider is accepted). `melodie-server` stores no pass
 | Request | Answer |
 |---|---|
 | `GET /v1/info`, `/healthz`, `/readyz` | version and login address; alive; able to answer. No login |
+| `GET /v1/sign-in`, `GET /v1/sign-in/return`, `POST /v1/sign-out` | the sign-in of the web pages, see "Login and devices" |
 | `GET /v1/devices`, `PATCH`, `DELETE /v1/devices/{id}` | the devices; rename one; revoke one |
 | `GET /v1/export` | everything that belongs to the person: likes, ratings, playlists, plays, tags, notes, in documented JSON |
 | `GET /v1/problems` | missing files, unreadable files, probable duplicates, failed jobs |
@@ -546,11 +557,12 @@ return. If the device was revoked, it stops synchronising and says so; it erases
   a link that leaves the folder is not followed.
 - **Tags and images are untrusted input.** They are never put in a page as HTML. ffmpeg runs without
   network, with limits of time and memory.
-- Web pages: strict `Content-Security-Policy`, no third-party script, no CORS.
+- Web pages: strict `Content-Security-Policy`, no third-party script, no CORS. An answer that says nothing else allows
+  nothing and is kept nowhere (`default-src 'none'`, `no-store`).
 - The webhook is signed with its time; more than 5 minutes old, or seen before, it is refused.
 - The server opens only the addresses of its configuration.
 - Secrets are read from files. No token, address with a query or title played goes in a log.
-- Logins, refusals and revocations are kept for 90 days and shown.
+- Logins, refusals and revocations are kept for 90 days and shown. The same refusal is kept once a minute.
 - CI refuses a dependency with a known flaw (`cargo-deny`, `pnpm audit`); updates arrive as pull requests.
 - Two roles: `admin` and `listener`. The first account is `admin`, and one `admin` always remains. What each may do is in
   "Administration".
@@ -624,14 +636,20 @@ How to install it is in [server-install.md](server-install.md).
 | `MELODIE_DATABASE_PASSWORD_FILE` | the file that holds the password of the database | no password is given |
 | `MELODIE_LISTEN` | the address and the port to listen on, in plain HTTP, behind the reverse proxy | `127.0.0.1:8080`; in the image, `0.0.0.0:8080` |
 | `MELODIE_LOG` | `error`, `warn`, `info`, `debug` or `trace`, for the server's own lines; its libraries stay at `warn` | `info` |
+| `MELODIE_PUBLIC_URL` | the `https://` address people open this server at | nobody signs in |
+| `MELODIE_LOGIN_ISSUER` | the `https://` address of the login provider, to the letter as its tokens name it (Rauthy: with the final `/`) | nobody signs in |
+| `MELODIE_ACCOUNTS` | the e-mail addresses of who may get in, separated by commas; the first one is the `admin` | nobody signs in |
+| `MELODIE_LOGIN_CLIENT_ID` | the name of Mélodie at the provider: a public client, with PKCE | `melodie` |
+| `MELODIE_LOGIN_AUTHORITIES` | a folder: each `.crt` or `.pem` in it is an authority trusted for the provider, beside those of the system. Read each time the provider is asked | those of the system alone |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | the `http://` address of an OpenTelemetry collector (OTLP over HTTP, without TLS) | no trace leaves the server |
 
+The sign-in is configured whole (the three variables without which nobody signs in) or not at all.
 An empty variable counts as absent. The variables of PostgreSQL programs (`PGHOST`, `PGPASSWORD`…) are refused: they would
 win over the address without a word.
 
 ### Tables
 
-`server` (one row: `history`), `melodie_migrations`; the schema `apalis` (the queue, with its own migrations), `job_notes`; `accounts`, `devices`, `sessions`; `files`, `tracks`, `albums`, `artists`, `credits`, `raw_tags`, `covers`;
+`server` (one row: `history`), `melodie_migrations`; the schema `apalis` (the queue, with its own migrations), `job_notes`; `accounts`, `sign_ins`, `sign_ins_begun`, `devices`, `sessions`; `files`, `tracks`, `albums`, `artists`, `credits`, `raw_tags`, `covers`;
 `waveforms`, `genres`, `genre_parents`, `genre_forms`; `mixes`, `mix_rows`, `neighbours`;
 `playlists`, `playlist_rows`, `likes`, `ratings`, `plays`, `images`; `operations`, `changes`; `settings`, `log`, `audit`, `backups`. Each personal
 table carries the account from the first day, even with a single one.

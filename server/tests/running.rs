@@ -33,10 +33,11 @@ async fn start(database: &Database, part: Part) -> Result<Server, Error> {
             level: LevelFilter::OFF,
             collector: None,
         },
+        login: None,
     };
     let mut parts = parts::all();
     parts.push(part);
-    Server::start(config, parts, Arc::new(sign_in::Nobody)).await
+    Server::start(config, parts, Arc::new(sign_in::Accounts)).await
 }
 
 #[tokio::test]
@@ -158,6 +159,14 @@ fn a_wrong_or_missing_variable_stops_the_start_and_is_named_without_its_value() 
             "OTEL_EXPORTER_OTLP_ENDPOINT",
             Some("http://melodie:invented@collector.test:4318"),
         ),
+        ("MELODIE_PUBLIC_URL", Some("http://invented.test")),
+        ("MELODIE_PUBLIC_URL", Some("https://music.test/invented")),
+        ("MELODIE_LOGIN_ISSUER", Some("http://invented.test/auth")),
+        ("MELODIE_LOGIN_ISSUER", Some("https://login.test/?invented")),
+        ("MELODIE_LOGIN_AUTHORITIES", Some("/invented/folder")),
+        ("MELODIE_ACCOUNTS", Some("invented")),
+        ("MELODIE_ACCOUNTS", Some("a@invented.test,,b@invented.test")),
+        ("MELODIE_ACCOUNTS", Some("a@invented.test, A@invented.test")),
     ];
     for (name, value) in cases {
         let mut variables = vec![good];
@@ -174,6 +183,21 @@ fn a_wrong_or_missing_variable_stops_the_start_and_is_named_without_its_value() 
             !said.contains("invented"),
             "{name}: its value is said: {said:?}"
         );
+    }
+
+    // The sign-in is configured whole or not at all.
+    let whole = [
+        ("MELODIE_PUBLIC_URL", "https://music.test"),
+        ("MELODIE_LOGIN_ISSUER", "https://login.test/"),
+        ("MELODIE_ACCOUNTS", "first@example.test"),
+    ];
+    for (missing, _) in whole {
+        let mut variables = vec![good];
+        variables.extend(whole.iter().filter(|(name, _)| *name != missing));
+        let output = command(&variables).output().unwrap();
+        let said = String::from_utf8(output.stderr).unwrap();
+        assert!(!output.status.success(), "without {missing}");
+        assert!(said.contains(&format!("{missing} is missing")), "{said:?}");
     }
 
     // Everything wrong is said at once.

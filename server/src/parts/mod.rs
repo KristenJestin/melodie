@@ -6,6 +6,8 @@ pub mod library;
 pub mod sign_in;
 pub mod status;
 
+use std::sync::Arc;
+
 use sqlx::PgPool;
 use sqlx::migrate::Migration;
 use utoipa_axum::router::OpenApiRouter;
@@ -17,6 +19,8 @@ pub struct App {
     pub database: PgPool,
     /// The id of this server's past: a restore changes it.
     pub history: Uuid,
+    /// `None` while no login provider is configured: nobody signs in.
+    pub login: Option<Arc<sign_in::Provider>>,
 }
 
 #[derive(Default)]

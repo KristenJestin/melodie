@@ -1,7 +1,7 @@
 # Installing the server
 
-From nothing to a server that answers and the page of its login provider, on a private network. The server
-does not sign anybody in yet and does not read the music yet: this page grows with it.
+From nothing to a first sign-in, on a private network. The server has no page of its own yet and does not read
+the music yet: this page grows with it.
 
 **It is made for a private network**, at home or behind a VPN. Do not open its ports to the Internet.
 
@@ -17,7 +17,7 @@ What runs, all of it from [`deploy/compose.yml`](../deploy/compose.yml):
 
 ## Before
 
-- A Linux machine (x86_64 or arm64) with Docker Engine, its Compose plugin, `curl` and `openssl`.
+- A Linux machine (x86_64 or arm64) with Docker Engine, its Compose plugin (2.23.1 or newer), `curl` and `openssl`.
 - **Two names** that lead to it on your network, one for Mélodie and one for the login. Here `music.home.arpa`
   and `login.home.arpa`: `home.arpa` is the domain kept for private networks.
 - HTTPS on both. Passkeys and the session cookie do not work without it. A reverse proxy you already have does it,
@@ -30,7 +30,7 @@ docker compose version
 ## 1. The files
 
 ```sh
-mkdir -p melodie/secrets
+mkdir -p melodie/secrets melodie/authorities
 cd melodie
 chmod 700 secrets
 curl -fsSO https://raw.githubusercontent.com/KristenJestin/melodie/dev/deploy/compose.yml
@@ -50,6 +50,7 @@ MUSIC=/srv/music
 MELODIE_HOST=music.home.arpa
 LOGIN_HOST=login.home.arpa
 LOGIN_ADMIN=admin@example.com
+ACCOUNTS=admin@example.com
 COMPOSE_PROFILES=proxy
 END
 ```
@@ -60,6 +61,7 @@ END
 | `MUSIC` | the music folder. It has to exist, and everybody has to be able to read it: the server is the user 10000 |
 | `MELODIE_HOST`, `LOGIN_HOST` | the two names, without `https://`. **Passkeys belong to `LOGIN_HOST`**: changing it later loses them |
 | `LOGIN_ADMIN` | the e-mail address of the first account of the login provider. Read at its first start only |
+| `ACCOUNTS` | who may get in Mélodie: their e-mail addresses, separated by commas. **The first one is the `admin`** |
 | `COMPOSE_PROFILES` | `proxy` starts the proxy. Remove the line if you have your own |
 
 ## 3. The secrets
@@ -111,23 +113,48 @@ No public authority signs a name of a private network, so the proxy made an auth
 certificate, which is not a secret:
 
 ```sh
-docker compose cp proxy:/data/caddy/pki/authorities/local/root.crt melodie-ca.crt
+docker compose cp proxy:/data/caddy/pki/authorities/local/root.crt authorities/melodie-ca.crt
+chmod 644 authorities/melodie-ca.crt
 ```
 
-**Each device has to trust `melodie-ca.crt`**: install it as a certificate authority in the settings of the system or
+The server trusts the certificates of the folder `authorities`, there and nowhere else than for the login provider: it
+asks it by its public name, as everybody. No restart is needed.
+
+**Each device has to trust `melodie-ca.crt`** too: install it as a certificate authority in the settings of the system or
 of the browser. A browser that only skips the warning refuses passkeys. The key of this authority is in the volume
 `proxy`: who has it can pass for any site to these devices.
 
 ## 7. It answers
 
 ```sh
-curl -fsS --cacert melodie-ca.crt -w '%{http_code}\n' https://music.home.arpa/readyz
-curl -fsS --cacert melodie-ca.crt -o /dev/null -w '%{http_code}\n' https://login.home.arpa/auth/v1/
+curl -fsS --cacert authorities/melodie-ca.crt -w '%{http_code}\n' https://music.home.arpa/readyz
+curl -fsS --cacert authorities/melodie-ca.crt -o /dev/null -w '%{http_code}\n' https://login.home.arpa/auth/v1/
 ```
 
 Both say `200`. In a browser, `https://login.home.arpa/auth/v1/` shows the page of the login provider. Its first
 account is the address of `LOGIN_ADMIN`, with the `password_plain` of `secrets/rauthy.toml`: it was only read at the
 first start, so change it there and remove the line.
+
+## 8. The first sign-in
+
+In a browser, open `https://music.home.arpa/v1/sign-in`. The page of the login provider asks for the address and the
+password, then sends the browser back to Mélodie, signed in. There is no page at `/` yet, and the browser says that
+nothing is there; `https://music.home.arpa/v1/admin/jobs`, which only the `admin` can read, shows an empty list, `[]`.
+
+To let somebody else in, make their account at the login provider (`https://login.home.arpa/auth/v1/admin`), add their
+address to `ACCOUNTS`, after the first one, then `docker compose up -d --wait`. To cut somebody, take their address out and
+run the same command: they are refused at the first request after this restart, even with a session still open.
+
+- **The provider has to say that the address is verified**: it does once the person opened the link it sent them, or when
+  its administrator says so.
+- **The address only counts at the first sign-in.** It links the account to that person of the provider, who keeps it even
+  with another address. Nobody else gets it, not even with the same one.
+- A session of a browser lasts 7 days. Then, or after a sign-out, the browser goes through the provider again. Somebody
+  disabled at the provider alone keeps an open session until then.
+
+`401` on the way back means that this sign-in was too old or already used: open the address again. `403` means that the
+address is not in `ACCOUNTS`, is not verified or is linked to somebody else. `503` means that the server cannot ask
+the provider: `docker compose logs server` says why.
 
 ## With your own proxy
 
@@ -141,6 +168,10 @@ are open to that machine alone:
 
 It has to pass the `Host` header as it came, and to set `X-Forwarded-For` itself, never to pass on the one it was sent.
 It serves both names over HTTPS on the port 443.
+
+**The server asks the login provider by its public name**, so its container has to find `LOGIN_HOST`: the DNS of your
+network has to know it, the `hosts` file of the machine is not enough. If your certificates come from an authority of your
+own, put its certificate, ending in `.crt` or `.pem`, in the folder `authorities`.
 
 ## Afterwards
 

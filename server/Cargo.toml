@@ -35,7 +35,7 @@ tracing-opentelemetry = { version = "0.34", default-features = false }
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "registry", "std"] }
 # The ids of apalis: the same 128 bits as a UUIDv7, written another way.
 ulid = "3"
-url = "2"
+url = { version = "2", features = ["serde"] }
 utoipa = { version = "6", features = ["uuid"] }
 utoipa-axum = "0.3"
 uuid = { version = "1", features = ["serde", "v7"] }

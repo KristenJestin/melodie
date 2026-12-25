@@ -9,8 +9,13 @@ use std::net::SocketAddr;
 use common::postgres::Database;
 use common::program::{Program, answer, send};
 use common::provider::{ACCESS, CLIENT, Provider, REFRESH, now, unsigned};
+use melodie_server::parts::App;
+use melodie_server::parts::jobs::{Batch, Job};
+use melodie_server::parts::sign_in::Forget;
 use serde_json::{Value, json};
+use sqlx::postgres::PgPoolOptions;
 use url::Url;
+use uuid::Uuid;
 
 const ORIGIN: &str = "https://music.example.test";
 const FIRST: &str = "first@example.test";
@@ -555,18 +560,34 @@ async fn the_first_address_of_the_configuration_is_the_admin() {
     let request = format!("GET {RESERVED}");
     assert_eq!(server.with_session(&request, &listener), 403);
     assert_eq!(server.with_session(&request, &admin), 200);
+    server.end();
+}
 
-    // Taken out of the configuration, an account is cut at once, and gets back in with it.
+/// By the restart that reads the new configuration, whatever is still open. The account is not lost.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_address_taken_out_of_the_configuration_is_refused_at_its_next_request() {
+    let mut server = Server::start().await;
+    let first = server.sign_in("subject-1", FIRST);
+    let second = server.sign_in("subject-2", SECOND);
+    let claims = server.provider.person("subject-1", FIRST);
+    let token = server.provider.sign("at+jwt", &claims);
+    let request = format!("GET {RESERVED}");
+    assert_eq!(server.with_session(&request, &first), 200);
+    assert_eq!(server.with_token(&token), 200);
+
     let (database, provider) = server.end();
-    let server = Server::start_with(database, provider, SECOND);
-    assert_eq!(server.with_session(&request, &admin), 401);
-    assert_eq!(server.with_session(&request, &listener), 200);
-    let mut server = server;
+    let mut server = Server::start_with(database, provider, SECOND);
+    assert_eq!(server.with_session(&request, &first), 401);
+    assert_eq!(server.with_token(&token), 401);
+    server.refused_for("unknown_account").await;
+    // The first of the list from now on.
+    assert_eq!(server.with_session(&request, &second), 200);
     server.begin();
+
     let (database, provider) = server.end();
     let mut server = Server::start_with(database, provider, &format!("{FIRST},{SECOND}"));
     server.begin();
-    assert_eq!(server.with_session(&request, &admin), 200);
+    assert_eq!(server.with_session(&request, &first), 200);
     server.end();
 }
 
@@ -641,5 +662,95 @@ async fn sign_ins_and_refusals_are_kept() {
         false,
     );
     assert_eq!(kept, [signed_in.clone(), signed_in, refused]);
+    server.end();
+}
+
+/// By batches: there is more to delete here than one takes.
+#[tokio::test(flavor = "multi_thread")]
+async fn sign_ins_and_refusals_are_forgotten_after_90_days() {
+    let mut server = Server::start().await;
+    let session = server.sign_in("subject-1", FIRST);
+    let ended = server.sign_in("subject-1", FIRST);
+    server.begin();
+    let mut database = server.database.connect().await;
+    sqlx::raw_sql(
+        "insert into sign_ins (at, refused)
+             select now() - interval '91 days', 'old' from generate_series(1, 2500);
+         insert into sign_ins (at, refused) values (now() - interval '89 days', 'recent');
+         insert into sign_ins_begun (state, nonce, verifier, at) values ('old', '', '', now() - interval '11 minutes');
+         update sessions set expires_at = now() - interval '1 second'
+             where id = (select id from sessions order by expires_at desc, ctid desc limit 1);",
+    )
+    .execute(&mut database)
+    .await
+    .unwrap();
+    let app = App {
+        database: PgPoolOptions::new()
+            .connect_with(server.database.options())
+            .await
+            .unwrap(),
+        history: Uuid::nil(),
+        login: None,
+    };
+    let mut job = Forget::default();
+    let mut batches = 0;
+    while job.batch(&app).await.unwrap() != Batch::Done {
+        batches += 1;
+    }
+    assert_eq!(batches, 3);
+    let left: Vec<Option<String>> = sqlx::query_scalar("select refused from sign_ins order by at")
+        .fetch_all(&mut database)
+        .await
+        .unwrap();
+    assert_eq!(left, [Some("recent".to_owned()), None, None]);
+    let left: (i64, i64) = sqlx::query_as(
+        "select (select count(*) from sessions), (select count(*) from sign_ins_begun)",
+    )
+    .fetch_one(&mut database)
+    .await
+    .unwrap();
+    assert_eq!(left, (1, 1), "the session and the sign-in under way");
+    let request = format!("GET {RESERVED}");
+    let mut open = [
+        server.with_session(&request, &session),
+        server.with_session(&request, &ended),
+    ];
+    open.sort();
+    assert_eq!(open, [200, 401]);
+    server.end();
+}
+
+/// Before anything deletes them.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_session_and_a_sign_in_under_way_do_not_last_for_ever() {
+    let mut server = Server::start().await;
+    let session = server.sign_in("subject-1", FIRST);
+    let begun = server.begin();
+    let mut claims = server.provider.person("subject-1", FIRST);
+    claims["nonce"] = json!(begun.nonce);
+    let token = server.provider.sign("JWT", &claims);
+    let code = server.provider.grant(&begun.challenge, &token);
+    let mut database = server.database.connect().await;
+    let days: f64 = sqlx::query_scalar(
+        "select (extract(epoch from expires_at - now()) / 86400)::float8 from sessions",
+    )
+    .fetch_one(&mut database)
+    .await
+    .unwrap();
+    assert!((6.9..=7.0).contains(&days), "{days}");
+    sqlx::raw_sql(
+        "update sessions set expires_at = now() - interval '1 second';
+         update sign_ins_begun set at = now() - interval '11 minutes';",
+    )
+    .execute(&mut database)
+    .await
+    .unwrap();
+    assert_eq!(
+        server.with_session(&format!("GET {RESERVED}"), &session),
+        401
+    );
+    let reply = server.come_back(&code, &begun.state, &begun.cookie);
+    assert_eq!(reply.status, 401, "{}", reply.body);
+    server.refused_for("state").await;
     server.end();
 }
