@@ -1,5 +1,7 @@
 //! The routes of the parts, put together behind what holds for all of them: the gate, the size of a
-//! request, the form of an error, the log.
+//! request, the form of an error, the log. Beside them, the web pages.
+
+pub mod pages;
 
 use std::any::Any;
 use std::sync::Arc;
@@ -8,7 +10,7 @@ use std::time::Instant;
 use axum::Router;
 use axum::body::{Body, to_bytes};
 use axum::extract::{MatchedPath, Request};
-use axum::http::{HeaderName, HeaderValue, Method, header};
+use axum::http::{HeaderName, HeaderValue, Method, Uri, header};
 use axum::middleware::{Next, from_fn, from_fn_with_state};
 use axum::response::{IntoResponse, Response};
 use http_body_util::Limited;
@@ -81,6 +83,16 @@ pub fn openapi(parts: Vec<Part>) -> OpenApi {
 
 /// Everything the server answers.
 pub fn router(app: App, parts: Vec<Part>, sign_in: Arc<dyn SignIn>) -> Router {
+    router_with(app, parts, sign_in, pages::BUILT)
+}
+
+/// The same with these pages: those of the tests are invented.
+pub fn router_with(
+    app: App,
+    parts: Vec<Part>,
+    sign_in: Arc<dyn SignIn>,
+    files: pages::Files,
+) -> Router {
     let (routes, document) = assemble(parts);
     let sessions = accounts::sessions(app.database.clone());
     let guard = Gate {
@@ -91,12 +103,17 @@ pub fn router(app: App, parts: Vec<Part>, sign_in: Arc<dyn SignIn>) -> Router {
     let routes = routes
         // In front of every route of every part. What comes after it is not a route.
         .layer(from_fn_with_state(guard, gate))
-        .fallback(async || Problem::NOT_FOUND)
+        .fallback(move |method: Method, address: Uri| async move {
+            let page = (method == Method::GET).then(|| pages::at(files, address.path()));
+            page.flatten()
+                .unwrap_or_else(|| Problem::NOT_FOUND.into_response())
+        })
         .method_not_allowed_fallback(async || Problem::NO_SUCH_METHOD)
         // Around the gate, which reads the session.
         .layer(sessions)
         .layer(CatchPanicLayer::custom(panicked))
         .layer(from_fn(only_problems))
+        .layer(from_fn_with_state(files, pages::explain))
         .layer(from_fn(limit))
         .layer(from_fn(strict))
         .layer(from_fn(log))

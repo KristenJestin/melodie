@@ -79,14 +79,15 @@ touches 'two parts are both tested' 'player window' desktop/window/src/main.rs d
 touches 'tools/ and dist/ test the player' player tools/package.sh dist/install.sh
 touches 'what semantic-release reads tests the player' player package.json .releaserc.json
 touches 'design/ alone tests the tokens' design design/tokens.json
-touches 'the CSS written from the tokens tests them and the web' 'design web' web/src/tokens.css
-touches 'the theme written from the tokens tests them and the web' 'design web' web/src/theme.css
-touches 'web/ alone tests the web' web web/src/main.tsx web/package.json
+touches 'the CSS written from the tokens tests them and the web' 'design image web' web/src/tokens.css
+touches 'the theme written from the tokens tests them and the web' 'design image web' web/src/theme.css
+touches 'web/ alone tests the web and the image that holds it' 'image web' web/src/main.tsx web/package.json
+touches 'the policy of the pages tests the server too' 'image server web' web/policy.txt
 touches 'the numbers of the mark test the web' 'design web' design/poses.json
 touches 'the list of system libraries tests everything' everything tools/install-build-libraries.sh
 touches 'Cargo.lock tests everything and asks for the flaws' 'everything and the flaws' Cargo.lock
 touches 'the lockfile of the root asks for the flaws' 'dependencies player' package-lock.json
-touches 'the lockfile of the web asks for the flaws' 'dependencies web' web/package-lock.json
+touches 'the lockfile of the web asks for the flaws' 'dependencies image web' web/package-lock.json
 touches 'a flaw accepted for a time asks for the flaws alone' dependencies deny.toml osv-scanner.toml
 touches 'the check of the flaws asks for them' 'everything and the flaws' .github/dependencies/check.sh
 touches 'the root Cargo.toml tests everything' everything Cargo.toml

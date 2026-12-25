@@ -4,3 +4,5 @@ deploy/
 # CI follows it line by line.
 docs/server-install.md
 server/
+# Its pages are inside the server.
+web/
