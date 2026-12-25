@@ -17,13 +17,14 @@ use tracing::{Instrument, Span};
 use uuid::Uuid;
 
 use super::declare::{Batch, Batches, Failure, Kept, Kind, Queue};
+use super::schedule::ask_regularly;
 use crate::parts::App;
 
 /// A server that died is seen as such once it missed this many: its jobs are then taken back.
 const HEARTBEAT: Duration = Duration::from_secs(5);
 const MISSED_HEARTBEATS: usize = 3;
 /// How often a queue looks for a job.
-const LOOK: Duration = Duration::from_secs(1);
+pub(super) const LOOK: Duration = Duration::from_secs(1);
 /// How long the batches under way have to finish at a stop, and then what is written of them. Together,
 /// the 8 s the requests have.
 const LAST_BATCHES: Duration = Duration::from_secs(7);
@@ -44,7 +45,8 @@ pub(crate) struct Runner {
 }
 
 impl Runner {
-    /// Runs the jobs until `stop` says true. A queue without a kind of job is left alone.
+    /// Runs the jobs, and asks for those on a schedule, until `stop` says true. A queue without a kind of job
+    /// is left alone.
     pub fn start(app: &App, kinds: Vec<Kind>, stop: watch::Receiver<bool>) -> Runner {
         // Connections of their own: the jobs never keep a request waiting for one.
         let options = app.database.connect_options().as_ref().clone();
@@ -62,6 +64,18 @@ impl Runner {
         }
         let kinds = Arc::new(known);
         let mut queues = JoinSet::new();
+        for kind in kinds.values() {
+            if let Some(schedule) = &kind.schedule {
+                let asking = ask_regularly(kind.clone(), schedule.clone(), database.clone());
+                let mut stop = stop.clone();
+                queues.spawn(async move {
+                    tokio::select! {
+                        () = asking => {}
+                        _ = stop.wait_for(|stop| *stop) => {}
+                    }
+                });
+            }
+        }
         for queue in Queue::ALL {
             if kinds.values().any(|kind| kind.queue == queue) {
                 let context = Arc::new(Context {

@@ -232,7 +232,7 @@ a better method is a version number to raise. The queue never holds one job per 
 | `outside` | corrections sent to Music Manager, linked playlists, cover and biography lookups | 4 |
 | `heavy` | audio hash, waveform, resized covers; step 2: loudness, Opus for downloads, audio analysis | 1, low priority |
 | `night` | the mixes, one account after the other | 1, low priority |
-| `upkeep` | expired cursors, sessions and cache | 1 |
+| `upkeep` | expired cursors, sessions and cache, finished jobs | 1 |
 
 - **A scan has three phases**: list everything and check the 20 % rule before writing anything; read the
   tags in batches of 200, each visible on the devices at once; mark the missing files last.
@@ -250,6 +250,10 @@ a better method is a version number to raise. The queue never holds one job per 
 - On stop, the server finishes the current batch of each job, for 7 s at most, and gives the job back: the
   next start goes on at once. A longer batch is cut, and done again. A stop never counts as a try, even when
   the server is killed before its end.
+- The server asks for some jobs by itself, at each start and then at a fixed interval, never while one of the
+  same name waits or runs: a stop longer than the interval leaves one job to do, not one for each missed.
+- Once a day, a job of `upkeep` deletes the jobs done or cancelled more than 7 days ago. One given up stays
+  until an `admin` retries or cancels it.
 - `GET /v1/admin/jobs` lists the jobs `running`, `waiting` (for their turn or their next try) and `given_up`,
   with their progress, their tries and the reason of the last failure: one sentence that says what to do.
   It is written in the program, so it holds no secret, address nor path; the cause is in the log.
