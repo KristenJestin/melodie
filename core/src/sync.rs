@@ -901,6 +901,58 @@ mod tests {
         assert!(!db::db_path(&env).with_extension("db.tmp").exists());
     }
 
+    /// A copy of 40 invented tracks, written by this code when it was built with rusqlite 0.37.
+    const BY_THE_VERSION_BEFORE: &[u8] = include_bytes!("../fixtures/copy-sqlite-3.50.db");
+
+    #[test]
+    fn a_copy_written_by_the_version_before_is_searched_and_synchronised_without_a_full_copy() {
+        let (_d, env, fake, client) = setup(40);
+        // a server says a track is liked in its album too, which a light sync reads
+        fake.state.songs.lock().unwrap()[1]["starred"] = json!("2026-09-01T00:00:00Z");
+        std::fs::create_dir_all(db::cache_dir(&env)).unwrap();
+        std::fs::write(db::db_path(&env), BY_THE_VERSION_BEFORE).unwrap();
+        let holds = |skips: &[(&str, i64)]| {
+            let conn = db::open_existing(&env).unwrap().unwrap();
+            let hits = search::search(&conn, "foret brulee").unwrap();
+            let names: Vec<_> = hits.iter().map(|h| (&*h.id, &*h.name)).collect();
+            assert_eq!(names, [("s7", "Forêt brûlée à Noël")]);
+            assert_eq!(db::is_starred(&conn, db::StarKind::Track, "s1"), Some(true));
+            let noted: Vec<(String, i64)> = conn
+                .prepare("SELECT id, at FROM skips ORDER BY at")
+                .unwrap()
+                .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+                .unwrap()
+                .collect::<rusqlite::Result<_>>()
+                .unwrap();
+            let noted: Vec<_> = noted.iter().map(|(id, at)| (&**id, *at)).collect();
+            assert_eq!(noted, skips);
+            for index in ["fts_playlists", "fts_artists", "fts_albums", "fts_tracks"] {
+                let check = format!("INSERT INTO {index}({index}) VALUES ('integrity-check')");
+                conn.execute(&check, []).unwrap();
+            }
+        };
+        holds(&[("s3", 1790000000)]);
+        assert!(db::record_skip(&env, "s7", 1790000060).unwrap());
+        let skips = [("s3", 1790000000), ("s7", 1790000060)];
+        holds(&skips);
+
+        // the fake server has another address each time
+        let conn = db::open_existing(&env).unwrap().unwrap();
+        db::set_meta(&conn, COPY_SERVER, client.url()).unwrap();
+        drop(conn);
+        assert_eq!(run(&env, &client, false).unwrap().kind, Kind::Light);
+        assert_eq!(fake.calls_of("search3"), 0);
+        assert_eq!(playlist_tracks(&env), ["s7", "s2"]);
+        holds(&skips);
+
+        let version = BY_THE_VERSION_BEFORE[96..100].try_into().unwrap();
+        let writer = i32::from_be_bytes(version);
+        assert!(
+            writer < rusqlite::version_number(),
+            "not an older SQLite: {writer}"
+        );
+    }
+
     #[test]
     fn temps_de_recherche() {
         let (_d, env, _fake, client) = setup(20000);
