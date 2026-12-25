@@ -16,6 +16,26 @@ export type Confirmed = {
     gone: number;
 };
 
+export type Device = {
+    /**
+     * In milliseconds since 1970.
+     */
+    created_at: number;
+    /**
+     * The one that asks.
+     */
+    current: boolean;
+    id: string;
+    kind: DeviceKind;
+    /**
+     * In milliseconds since 1970, late by an hour at most. Null: it registered and never came.
+     */
+    last_used_at?: number | null;
+    name: string;
+};
+
+export type DeviceKind = 'computer' | 'phone' | 'web';
+
 export type Duplicates = {
     /**
      * Files that are probably the same track. 500 groups at most, of 100 files at most.
@@ -117,6 +137,24 @@ export type MissingFile = {
     track?: string | null;
 };
 
+export type NewDevice = {
+    /**
+     * `computer` or `phone`.
+     */
+    kind: DeviceKind;
+    /**
+     * 100 characters at most, on one line.
+     */
+    name: string;
+};
+
+export type NewName = {
+    /**
+     * 100 characters at most, on one line.
+     */
+    name: string;
+};
+
 /**
  * An error, as the server answers it.
  */
@@ -141,6 +179,14 @@ export type Problems = {
  * Why a file was not read. The names are kept in the database.
  */
 export type Reason = 'damaged' | 'too_large' | 'refused' | 'unsupported' | 'link' | 'folder';
+
+export type Registered = {
+    id: string;
+    /**
+     * To send in `Authorization: Bearer` with each request. It is not shown again.
+     */
+    key: string;
+};
 
 export type Role = 'admin' | 'listener';
 
@@ -390,6 +436,117 @@ export type ConfirmScanResponses = {
 };
 
 export type ConfirmScanResponse = ConfirmScanResponses[keyof ConfirmScanResponses];
+
+export type DevicesData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/v1/devices';
+};
+
+export type DevicesResponses = {
+    /**
+     * The devices
+     */
+    200: Array<Device>;
+};
+
+export type DevicesResponse = DevicesResponses[keyof DevicesResponses];
+
+export type RegisterDeviceData = {
+    body: NewDevice;
+    path?: never;
+    query?: never;
+    url: '/v1/devices';
+};
+
+export type RegisterDeviceErrors = {
+    /**
+     * The name or the kind is not right: the token can still serve
+     */
+    400: Problem;
+    /**
+     * This token is not good, or already registered a device: sign in again
+     */
+    401: Problem;
+    /**
+     * This person has no account here
+     */
+    403: Problem;
+    /**
+     * The login provider does not answer
+     */
+    503: Problem;
+};
+
+export type RegisterDeviceError = RegisterDeviceErrors[keyof RegisterDeviceErrors];
+
+export type RegisterDeviceResponses = {
+    /**
+     * The device and its key
+     */
+    201: Registered;
+};
+
+export type RegisterDeviceResponse = RegisterDeviceResponses[keyof RegisterDeviceResponses];
+
+export type RevokeDeviceData = {
+    body?: never;
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/v1/devices/{id}';
+};
+
+export type RevokeDeviceErrors = {
+    /**
+     * This account has no such device
+     */
+    404: Problem;
+};
+
+export type RevokeDeviceError = RevokeDeviceErrors[keyof RevokeDeviceErrors];
+
+export type RevokeDeviceResponses = {
+    /**
+     * It is revoked
+     */
+    204: void;
+};
+
+export type RevokeDeviceResponse = RevokeDeviceResponses[keyof RevokeDeviceResponses];
+
+export type RenameDeviceData = {
+    body: NewName;
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/v1/devices/{id}';
+};
+
+export type RenameDeviceErrors = {
+    /**
+     * The name is not right
+     */
+    400: Problem;
+    /**
+     * This account has no such device
+     */
+    404: Problem;
+};
+
+export type RenameDeviceError = RenameDeviceErrors[keyof RenameDeviceErrors];
+
+export type RenameDeviceResponses = {
+    /**
+     * It has this name
+     */
+    204: void;
+};
+
+export type RenameDeviceResponse = RenameDeviceResponses[keyof RenameDeviceResponses];
 
 export type InfoData = {
     body?: never;

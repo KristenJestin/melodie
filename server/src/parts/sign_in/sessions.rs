@@ -2,6 +2,7 @@
 //! id, the database its SHA-256.
 
 use async_trait::async_trait;
+use serde::de::DeserializeOwned;
 use sqlx::PgPool;
 use time::{Duration, OffsetDateTime};
 use tower_sessions::session::{Id, Record};
@@ -13,8 +14,13 @@ use super::digest;
 
 /// `__Host-`: a browser takes it only over HTTPS, for this very host and all its addresses.
 pub const COOKIE: &str = "__Host-melodie";
-/// The one thing a session holds.
+/// What a session that begins holds: whose it is, and the name of the browser. They make its device.
 pub const ACCOUNT: &str = "account";
+pub const BROWSER: &str = "browser";
+/// The device this browser was until now, if there is one: it ends when the new one begins.
+pub const REPLACES: &str = "replaces";
+/// The one thing it holds from then on.
+pub const DEVICE: &str = "device";
 /// From the sign-in, whatever is done since: the session is only written then.
 const LIFE: Duration = Duration::days(7);
 
@@ -37,20 +43,26 @@ fn backend(error: sqlx::Error) -> Error {
     Error::Backend(error.to_string())
 }
 
-fn account(record: &Record) -> Result<Uuid> {
-    let account = record.data.get(ACCOUNT).cloned().unwrap_or_default();
-    serde_json::from_value(account).map_err(|error| Error::Encode(error.to_string()))
+fn held<T: DeserializeOwned>(record: &Record, name: &str) -> Result<T> {
+    let held = record.data.get(name).cloned().unwrap_or_default();
+    serde_json::from_value(held).map_err(|error| Error::Encode(error.to_string()))
 }
 
 #[async_trait]
 impl SessionStore for Sessions {
     async fn create(&self, record: &mut Record) -> Result<()> {
         sqlx::query(
-            "insert into sessions (id, account, expires_at) values ($1, $2, to_timestamp($3))",
+            "with device as (
+                 insert into devices (id, account, name, kind) values ($1, $2, $3, 'web') returning id
+             ), replaced as (delete from devices where id = $6)
+             insert into sessions (id, device, expires_at) select $4, id, to_timestamp($5) from device",
         )
+        .bind(Uuid::now_v7())
+        .bind(held::<Uuid>(record, ACCOUNT)?)
+        .bind(held::<String>(record, BROWSER)?)
         .bind(key(&record.id))
-        .bind(account(record)?)
         .bind(record.expiry_date.unix_timestamp() as f64)
+        .bind(held::<Option<Uuid>>(record, REPLACES)?)
         .execute(&self.0)
         .await
         .map_err(backend)?;
@@ -58,41 +70,39 @@ impl SessionStore for Sessions {
     }
 
     async fn save(&self, record: &Record) -> Result<()> {
-        sqlx::query(
-            "update sessions set account = $2, expires_at = to_timestamp($3) where id = $1",
-        )
-        .bind(key(&record.id))
-        .bind(account(record)?)
-        .bind(record.expiry_date.unix_timestamp() as f64)
-        .execute(&self.0)
-        .await
-        .map_err(backend)?;
+        sqlx::query("update sessions set expires_at = to_timestamp($2) where id = $1")
+            .bind(key(&record.id))
+            .bind(record.expiry_date.unix_timestamp() as f64)
+            .execute(&self.0)
+            .await
+            .map_err(backend)?;
         Ok(())
     }
 
     async fn load(&self, id: &Id) -> Result<Option<Record>> {
         let kept: Option<(Uuid, i64)> = sqlx::query_as(
-            "select account, extract(epoch from expires_at)::bigint from sessions
+            "select device, extract(epoch from expires_at)::bigint from sessions
              where id = $1 and expires_at > now()",
         )
         .bind(key(id))
         .fetch_optional(&self.0)
         .await
         .map_err(backend)?;
-        let Some((account, expires_at)) = kept else {
+        let Some((device, expires_at)) = kept else {
             return Ok(None);
         };
         let expiry_date = OffsetDateTime::from_unix_timestamp(expires_at)
             .map_err(|error| Error::Decode(error.to_string()))?;
         Ok(Some(Record {
             id: *id,
-            data: [(ACCOUNT.to_owned(), serde_json::json!(account))].into(),
+            data: [(DEVICE.to_owned(), serde_json::json!(device))].into(),
             expiry_date,
         }))
     }
 
+    /// With its device: a browser that signed out, or signs in again, leaves the list.
     async fn delete(&self, id: &Id) -> Result<()> {
-        sqlx::query("delete from sessions where id = $1")
+        sqlx::query("delete from devices where id = (select device from sessions where id = $1)")
             .bind(key(id))
             .execute(&self.0)
             .await

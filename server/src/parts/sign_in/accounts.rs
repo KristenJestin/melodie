@@ -1,18 +1,17 @@
 //! Who gets in, and what is kept of it.
 
-use sqlx::PgPool;
+use sqlx::{PgExecutor, PgPool};
 use uuid::Uuid;
 
 use super::provider::Person;
 use super::{Error, Refusal};
-use crate::access::Account;
 use crate::config::Login;
 use crate::parts::App;
 use crate::parts::jobs::{Batch, Failure, Job, Queue};
 
 /// The account of a person the provider vouches for. The first time, it is the one of their address, if the
 /// provider says it is verified; from then on `subject` alone names it.
-pub async fn enter(database: &PgPool, login: &Login, person: &Person) -> Result<Account, Error> {
+pub async fn enter(database: &PgPool, login: &Login, person: &Person) -> Result<Uuid, Error> {
     if let Some(account) = known(database, login, &person.subject).await? {
         return Ok(account);
     }
@@ -41,7 +40,7 @@ pub async fn enter(database: &PgPool, login: &Login, person: &Person) -> Result<
 }
 
 /// `None`: nobody signed in as this person yet.
-async fn known(database: &PgPool, login: &Login, subject: &str) -> Result<Option<Account>, Error> {
+async fn known(database: &PgPool, login: &Login, subject: &str) -> Result<Option<Uuid>, Error> {
     let found: Option<(Uuid, String)> =
         sqlx::query_as("select id, email from accounts where issuer = $1 and subject = $2")
             .bind(&login.issuer)
@@ -52,29 +51,13 @@ async fn known(database: &PgPool, login: &Login, subject: &str) -> Result<Option
         return Ok(None);
     };
     match login.role(&email) {
-        Some(role) => Ok(Some(Account { id, role })),
+        Some(_) => Ok(Some(id)),
         // It was taken out of the configuration since.
         None => Err(Error::Refused(Refusal::UnknownAccount)),
     }
 }
 
-/// The account of a session. `None`: it may not get in any more.
-pub async fn of_session(
-    database: &PgPool,
-    login: &Login,
-    id: Uuid,
-) -> Result<Option<Account>, sqlx::Error> {
-    let email: Option<String> =
-        sqlx::query_scalar("select email from accounts where id = $1 and issuer = $2")
-            .bind(id)
-            .bind(&login.issuer)
-            .fetch_optional(database)
-            .await?;
-    let role = email.and_then(|email| login.role(&email));
-    Ok(role.map(|role| Account { id, role }))
-}
-
-pub async fn keep_sign_in(database: &PgPool, account: Uuid) -> Result<(), sqlx::Error> {
+pub async fn keep_sign_in(database: impl PgExecutor<'_>, account: Uuid) -> Result<(), sqlx::Error> {
     sqlx::query(
         "insert into sign_ins (account, email) select id, email from accounts where id = $1",
     )
@@ -104,8 +87,9 @@ pub async fn keep_refusal(
     Ok(())
 }
 
-/// Deletes what is not to be kept: the sign-ins and refusals of more than 90 days, the sessions that ended,
-/// the sign-ins nobody came back from.
+/// Deletes what is not to be kept: the sign-ins and refusals of more than 90 days, the devices revoked or not
+/// used for as long, the browsers whose session ended, the sign-ins nobody came back from, the tokens that
+/// expired.
 #[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct Forget {
     #[serde(skip)]
@@ -126,8 +110,13 @@ impl Job for Forget {
         for old in [
             "delete from sign_ins where id in
                  (select id from sign_ins where at < now() - interval '90 days' limit $1)",
-            "delete from sessions where id in
-                 (select id from sessions where expires_at < now() limit $1)",
+            // With their sessions.
+            "delete from devices where id in
+                 (select id from devices
+                  where revoked_at < now() - interval '90 days'
+                     or (revoked_at is null and id not in (select id from open_devices)) limit $1)",
+            "delete from tokens_used where token in
+                 (select token from tokens_used where expires_at < now() limit $1)",
             "delete from sign_ins_begun where state in
                  (select state from sign_ins_begun where at < now() - interval '10 minutes' limit $1)",
         ] {

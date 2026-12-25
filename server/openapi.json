@@ -34,6 +34,53 @@
         ],
         "type": "object"
       },
+      "Device": {
+        "properties": {
+          "created_at": {
+            "description": "In milliseconds since 1970.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "current": {
+            "description": "The one that asks.",
+            "type": "boolean"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/DeviceKind"
+          },
+          "last_used_at": {
+            "description": "In milliseconds since 1970, late by an hour at most. Null: it registered and never came.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "kind",
+          "created_at",
+          "current"
+        ],
+        "type": "object"
+      },
+      "DeviceKind": {
+        "enum": [
+          "computer",
+          "phone",
+          "web"
+        ],
+        "type": "string"
+      },
       "Duplicates": {
         "properties": {
           "groups": {
@@ -264,6 +311,35 @@
         ],
         "type": "object"
       },
+      "NewDevice": {
+        "properties": {
+          "kind": {
+            "$ref": "#/components/schemas/DeviceKind",
+            "description": "`computer` or `phone`."
+          },
+          "name": {
+            "description": "100 characters at most, on one line.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "kind"
+        ],
+        "type": "object"
+      },
+      "NewName": {
+        "properties": {
+          "name": {
+            "description": "100 characters at most, on one line.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
       "Problem": {
         "description": "An error, as the server answers it.",
         "properties": {
@@ -332,6 +408,23 @@
           "folder"
         ],
         "type": "string"
+      },
+      "Registered": {
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "key": {
+            "description": "To send in `Authorization: Bearer` with each request. It is not shown again.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "key"
+        ],
+        "type": "object"
       },
       "Role": {
         "enum": [
@@ -461,7 +554,12 @@
     },
     "securitySchemes": {
       "account": {
-        "description": "An access token of the login provider. The web pages send their session cookie instead.",
+        "description": "The key of a device, given when it registers. The web pages send their session cookie instead.",
+        "scheme": "bearer",
+        "type": "http"
+      },
+      "provider": {
+        "description": "An access token of the login provider, which registers one device, once.",
         "scheme": "bearer",
         "type": "http"
       }
@@ -729,6 +827,195 @@
           }
         ],
         "summary": "Accepts that files are gone from the music folder, and asks for a scan, which marks them missing. Nothing is\ndeleted."
+      }
+    },
+    "/v1/devices": {
+      "get": {
+        "operationId": "devices",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/Device"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "The devices"
+          }
+        },
+        "security": [
+          {
+            "account": []
+          }
+        ],
+        "summary": "The devices of this account that can get in, the last used first."
+      },
+      "post": {
+        "operationId": "register_device",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewDevice"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Registered"
+                }
+              }
+            },
+            "description": "The device and its key"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The name or the kind is not right: the token can still serve"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "This token is not good, or already registered a device: sign in again"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "This person has no account here"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The login provider does not answer"
+          }
+        },
+        "security": [
+          {
+            "provider": []
+          }
+        ],
+        "summary": "Registers the device of an application that has just signed in at the login provider. Its access token serves\nfor this alone, and once."
+      }
+    },
+    "/v1/devices/{id}": {
+      "delete": {
+        "operationId": "revoke_device",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "It is revoked"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "This account has no such device"
+          }
+        },
+        "security": [
+          {
+            "account": []
+          }
+        ],
+        "summary": "Revokes a device of this account: it is refused from its next request on, and a browser loses its session."
+      },
+      "patch": {
+        "operationId": "rename_device",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewName"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "It has this name"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The name is not right"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "This account has no such device"
+          }
+        },
+        "security": [
+          {
+            "account": []
+          }
+        ],
+        "summary": "Renames a device of this account."
       }
     },
     "/v1/info": {

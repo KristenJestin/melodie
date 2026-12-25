@@ -126,14 +126,38 @@ if [ "$(uname -m)" = x86_64 ]; then
 the cookie: Strict, HttpOnly True, Secure True
 cookies left: 1
 that page knows who came: admin@example.com, admin
+signed in again, browsers in the list: 1
 after the sign-out: the sign-in
 a return that is refused: This sign-in is no longer valid
-what the policy of the pages refused: nothing' \
+what the policy of the pages refused: nothing
+the application of a computer: the browser came back to its port
+the application of a phone: the browser asked the system for its scheme' \
     "$("$root/deploy/test/browser.py" "${CHROMEWEBDRIVER:-/usr/bin}/chromedriver" https://music.home.arpa \
-      admin@example.com "$work/password" 2>&1)"
+      https://login.home.arpa/auth/v1 admin@example.com "$work/password" 2>&1)"
 else
   echo 'not checked on this processor: the same with a real browser'
 fi
+
+# The applications, each on its own device.
+report 'an application gets the browser back, registers its device, and is revoked alone' 'to a free port of the computer: 200
+the return came to that port: True
+to another path of the computer: refused at the login page, 400
+to a port of another machine: refused at the login page, 400
+to the scheme of the application: 200
+to another scheme: refused at the login page, 400
+the computer registers: 201
+it gets in: 200
+the phone registers: 201
+it gets in: 200
+with its access token alone: 401
+the computer revokes the phone: 204
+the phone gets in: 401
+it registers again with the same token: 401
+the computer gets in: 200
+the phone signs in again: 200
+it registers: 201
+it gets in: 200' "$("$root/deploy/test/devices.py" https://music.home.arpa https://login.home.arpa/auth/v1 \
+  authorities/melodie-ca.crt admin@example.com "$work/password" 2>&1)"
 
 before=$(ask https://music.home.arpa/v1/info)
 docker compose exec -T server touch /cache/old

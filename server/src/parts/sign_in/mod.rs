@@ -1,19 +1,19 @@
-//! The sign-in and the accounts. The login provider does the login; here, its tokens are checked and tell the
-//! account. An application sends an access token with each request; for the web pages the server does the
-//! exchange, and the browser only holds the cookie of a session.
+//! The sign-in, the accounts and their devices. The login provider does the login; here, its tokens are checked
+//! and tell the account, once per device. An application then sends the key it was given; for the web pages the
+//! server does the exchange, and the browser only holds the cookie of a session.
 
 mod accounts;
+mod devices;
 mod provider;
 mod sessions;
 
 use std::pin::Pin;
-use std::sync::Arc;
 use std::time::Duration;
 
 use axum::Json;
 use axum::extract::{Query, State};
 use axum::http::request::Parts;
-use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
+use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{AppendHeaders, IntoResponse, Response};
 use base64::Engine;
 use base64::prelude::BASE64_URL_SAFE_NO_PAD;
@@ -30,6 +30,8 @@ use crate::access::{Account, Role, SignIn};
 use crate::database::migration;
 use crate::problem::Problem;
 
+use devices::Held;
+
 pub use accounts::Forget;
 pub use provider::Provider;
 pub use sessions::sessions;
@@ -44,12 +46,21 @@ pub fn part() -> Part {
             .routes(routes!(begin))
             .routes(routes!(finish))
             .routes(routes!(sign_out))
-            .routes(routes!(account)),
-        migrations: vec![migration(
-            20261225100000,
-            "accounts",
-            include_str!("migrations/20261225100000_accounts.sql"),
-        )],
+            .routes(routes!(account))
+            .routes(routes!(devices::list, devices::register))
+            .routes(routes!(devices::rename, devices::revoke)),
+        migrations: vec![
+            migration(
+                20261225100000,
+                "accounts",
+                include_str!("migrations/20261225100000_accounts.sql"),
+            ),
+            migration(
+                20261225200000,
+                "devices",
+                include_str!("migrations/20261225200000_devices.sql"),
+            ),
+        ],
         // Anybody can begin a sign-in: what nobody came back from does not pile up for a day.
         jobs: vec![Kind::every(
             Duration::from_secs(60 * 60),
@@ -77,6 +88,13 @@ enum Refusal {
     AddressNotVerified,
     UnknownAccount,
     AddressAlreadyLinked,
+    /// The token registered a device already.
+    TokenUsed,
+    /// No device has this key.
+    Key,
+    Revoked,
+    /// The device did not come for 90 days.
+    Unused,
 }
 
 impl Refusal {
@@ -94,10 +112,14 @@ impl Refusal {
             Refusal::AddressNotVerified => "address_not_verified",
             Refusal::UnknownAccount => "unknown_account",
             Refusal::AddressAlreadyLinked => "address_already_linked",
+            Refusal::TokenUsed => "token_used",
+            Refusal::Key => "device_key",
+            Refusal::Revoked => "device_revoked",
+            Refusal::Unused => "device_unused",
         }
     }
 
-    /// For a browser: signing in again can help, or this person has no account here.
+    /// For who signs in: doing it again can help, or this person has no account here.
     fn problem(self) -> Problem {
         match self {
             Refusal::AddressNotVerified
@@ -161,37 +183,37 @@ impl SignIn for Accounts {
             let Some(provider) = &app.login else {
                 return Ok(None);
             };
-            match request.headers.get(header::AUTHORIZATION) {
-                Some(said) => from_token(app, provider, said).await,
-                None => from_session(app, provider, request).await,
+            if !request.headers.contains_key(header::AUTHORIZATION) {
+                return from_session(app, provider, request).await;
+            }
+            match bearer(&request.headers) {
+                Some(key) => from_device(app, provider, Held::Key(key)).await,
+                None => Ok(None),
             }
         })
     }
 }
 
-async fn from_token(
+/// What a request sends in `Authorization: Bearer`.
+fn bearer(headers: &HeaderMap) -> Option<&str> {
+    let said = headers.get(header::AUTHORIZATION)?.to_str().ok()?;
+    let (scheme, said) = said.split_once(' ')?;
+    scheme.eq_ignore_ascii_case("bearer").then(|| said.trim())
+}
+
+async fn from_device(
     app: &App,
-    provider: &Arc<Provider>,
-    said: &HeaderValue,
+    provider: &Provider,
+    held: Held<'_>,
 ) -> Result<Option<Account>, Problem> {
-    let token = said.to_str().ok().and_then(|said| said.split_once(' '));
-    let Some((_, token)) = token.filter(|(scheme, _)| scheme.eq_ignore_ascii_case("bearer")) else {
-        return Ok(None);
-    };
-    let mut email = None;
-    let entered = async {
-        let person = provider.bearer(token.trim()).await?;
-        email.clone_from(&person.email);
-        accounts::enter(&app.database, &provider.login, &person).await
-    };
-    match entered.await {
+    match devices::enter(&app.database, &provider.login, held).await {
         Ok(account) => Ok(Some(account)),
-        Err(Error::Refused(refusal)) => {
+        Err((Error::Refused(refusal), email)) => {
             refuse(app, refusal, email.as_deref()).await?;
             Ok(None)
         }
-        Err(Error::Unreachable) => Err(Problem::UNAVAILABLE),
-        Err(Error::Database(error)) => Err(unavailable(error)),
+        Err((Error::Unreachable, _)) => Err(Problem::UNAVAILABLE),
+        Err((Error::Database(error), _)) => Err(unavailable(error)),
     }
 }
 
@@ -205,13 +227,11 @@ async fn from_session(
     let Some(session) = request.extensions.get::<Session>() else {
         return Ok(None);
     };
-    let id: Option<Uuid> = session.get(sessions::ACCOUNT).await.map_err(unavailable)?;
+    let id: Option<Uuid> = session.get(sessions::DEVICE).await.map_err(unavailable)?;
     let Some(id) = id else {
         return Ok(None);
     };
-    let account = accounts::of_session(&app.database, &provider.login, id)
-        .await
-        .map_err(unavailable)?;
+    let account = from_device(app, provider, Held::Session(id)).await?;
     let ours = request
         .headers
         .get(header::ORIGIN)
@@ -234,20 +254,25 @@ async fn from_session(
         (status = 503, description = "The login provider does not answer", body = Problem, content_type = "application/problem+json"),
     )
 )]
-async fn begin(State(app): State<App>) -> Result<Response, Problem> {
+async fn begin(State(app): State<App>, session: Session) -> Result<Response, Problem> {
     let provider = app.login.as_ref().ok_or(Problem::NOT_FOUND)?;
     let known = provider.known(None).await.map_err(|error| match error {
         Error::Database(error) => unavailable(error),
         _ => Problem::UNAVAILABLE,
     })?;
+    // Noted now: the browser does not send its strict cookie when it comes back from another site.
+    let replaces: Option<Uuid> = session.get(sessions::DEVICE).await.map_err(unavailable)?;
     let (state, nonce, verifier) = (random(), random(), random());
-    sqlx::query("insert into sign_ins_begun (state, nonce, verifier) values ($1, $2, $3)")
-        .bind(digest(state.as_bytes()))
-        .bind(&nonce)
-        .bind(&verifier)
-        .execute(&app.database)
-        .await
-        .map_err(unavailable)?;
+    sqlx::query(
+        "insert into sign_ins_begun (state, nonce, verifier, replaces) values ($1, $2, $3, $4)",
+    )
+    .bind(digest(state.as_bytes()))
+    .bind(&nonce)
+    .bind(&verifier)
+    .bind(replaces)
+    .execute(&app.database)
+    .await
+    .map_err(unavailable)?;
     let mut page = known.authorization.clone();
     page.query_pairs_mut()
         .append_pair("response_type", "code")
@@ -300,7 +325,7 @@ async fn finish(
     let provider = app.login.as_ref().ok_or(Problem::NOT_FOUND)?;
     let mut email = None;
     let entered = async {
-        let (nonce, verifier) = begun(&app, &headers, back.state.as_deref()).await?;
+        let (nonce, verifier, replaces) = begun(&app, &headers, back.state.as_deref()).await?;
         if back.error.is_some() {
             return Err(Error::Refused(Refusal::Provider));
         }
@@ -308,10 +333,11 @@ async fn finish(
         let code = code.ok_or(Error::Refused(Refusal::Provider))?;
         let person = provider.exchange(code, &verifier, &nonce).await?;
         email.clone_from(&person.email);
-        accounts::enter(&app.database, &provider.login, &person).await
+        let account = accounts::enter(&app.database, &provider.login, &person).await?;
+        Ok((account, replaces))
     };
-    let account = match entered.await {
-        Ok(account) => account,
+    let (account, replaces) = match entered.await {
+        Ok(entered) => entered,
         Err(Error::Refused(refusal)) => {
             return Err(refuse(&app, refusal, email.as_deref()).await?.problem());
         }
@@ -321,10 +347,18 @@ async fn finish(
     // A new id, and the old session ends: who knew it before the sign-in knows nothing of this one.
     session.cycle_id().await.map_err(unavailable)?;
     session
-        .insert(sessions::ACCOUNT, account.id)
+        .insert(sessions::ACCOUNT, account)
         .await
         .map_err(unavailable)?;
-    accounts::keep_sign_in(&app.database, account.id)
+    session
+        .insert(sessions::BROWSER, devices::browser(&headers))
+        .await
+        .map_err(unavailable)?;
+    session
+        .insert(sessions::REPLACES, replaces)
+        .await
+        .map_err(unavailable)?;
+    accounts::keep_sign_in(&app.database, account)
         .await
         .map_err(unavailable)?;
     tracing::info!("signed in");
@@ -335,12 +369,13 @@ async fn finish(
     Ok((StatusCode::SEE_OTHER, headers).into_response())
 }
 
-/// The nonce and the verifier of the sign-in this browser began, which it can come back from only once.
+/// The nonce and the verifier of the sign-in this browser began, which it can come back from only once, and
+/// the device it was then.
 async fn begun(
     app: &App,
     headers: &HeaderMap,
     state: Option<&str>,
-) -> Result<(String, String), Error> {
+) -> Result<(String, String, Option<Uuid>), Error> {
     let held = headers
         .get_all(header::COOKIE)
         .iter()
@@ -354,7 +389,7 @@ async fn begun(
     };
     sqlx::query_as(
         "delete from sign_ins_begun where state = $1 and at > now() - interval '10 minutes'
-         returning nonce, verifier",
+         returning nonce, verifier, replaces",
     )
     .bind(digest(state.as_bytes()))
     .fetch_optional(&app.database)

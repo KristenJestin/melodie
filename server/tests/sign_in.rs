@@ -7,6 +7,8 @@ use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::time::{Duration, Instant};
 
+use base64::Engine;
+use base64::prelude::BASE64_URL_SAFE_NO_PAD;
 use common::postgres::Database;
 use common::program::{Program, answer, send};
 use common::provider::{ACCESS, CLIENT, Provider, REFRESH, now, unsigned};
@@ -53,6 +55,11 @@ impl Reply {
                 .collect(),
             body: body.to_owned(),
         }
+    }
+
+    #[track_caller]
+    fn json(&self) -> Value {
+        serde_json::from_str(&self.body).unwrap_or_else(|_| panic!("not JSON: {}", self.body))
     }
 
     fn header(&self, name: &str) -> Option<&str> {
@@ -113,11 +120,7 @@ impl Server {
     }
 
     fn ask(&self, request: &str, headers: &[(&str, &str)]) -> Reply {
-        let headers: String = headers
-            .iter()
-            .map(|(name, value)| format!("{name}: {value}\r\n"))
-            .collect();
-        Reply::read(&answer(send(self.address, request, &headers)))
+        self.send(request, headers, None)
     }
 
     /// What this session may do.
@@ -125,16 +128,103 @@ impl Server {
         self.ask(request, &[("cookie", session)]).status
     }
 
-    fn with_token(&mut self, token: &str) -> u16 {
+    /// The same with a key, or with what a request says in its place.
+    fn with_key(&self, request: &str, key: &str) -> u16 {
+        self.by_key(request, key, None).status
+    }
+
+    fn by_key(&self, request: &str, key: &str, body: Option<&Value>) -> Reply {
+        let bearer = format!("Bearer {key}");
+        self.send(request, &[("authorization", &bearer)], body)
+    }
+
+    fn send(&self, request: &str, headers: &[(&str, &str)], body: Option<&Value>) -> Reply {
+        let mut said: String = headers
+            .iter()
+            .map(|(name, value)| format!("{name}: {value}\r\n"))
+            .collect();
+        if let Some(body) = body {
+            let body = body.to_string();
+            said += "content-type: application/json\r\n";
+            said += &format!("content-length: {}\r\n\r\n{body}", body.len() + 2);
+        }
+        Reply::read(&answer(send(self.address, request, &said)))
+    }
+
+    /// An application presents the access token it got from the provider.
+    fn registers(&mut self, token: &str) -> Reply {
         self.secrets.push(token.to_owned());
-        let bearer = format!("Bearer {token}");
-        let headers = [("authorization", bearer.as_str())];
-        self.ask(&format!("GET {RESERVED}"), &headers).status
+        let new = json!({"name": "An invented computer", "kind": "computer"});
+        let reply = self.by_key("POST /v1/devices", token, Some(&new));
+        if reply.status == 201 {
+            self.secrets
+                .push(reply.json()["key"].as_str().unwrap().to_owned());
+        }
+        reply
+    }
+
+    /// What an application gets with this access token: a key that opens the API, or a refusal.
+    fn with_token(&mut self, token: &str) -> u16 {
+        let reply = self.registers(token);
+        match reply.status {
+            201 => {
+                let said = reply.json();
+                self.with_key(&format!("GET {RESERVED}"), said["key"].as_str().unwrap())
+            }
+            status => status,
+        }
+    }
+
+    fn token(&self, subject: &str, email: &str) -> String {
+        self.provider
+            .sign("at+jwt", &self.provider.person(subject, email))
+    }
+
+    /// A new device of this person: its id and its key.
+    #[track_caller]
+    fn device(&mut self, subject: &str, email: &str) -> (String, String) {
+        let token = self.token(subject, email);
+        let reply = self.registers(&token);
+        assert_eq!(reply.status, 201, "{}", reply.body);
+        let said = reply.json();
+        let text = |name: &str| said[name].as_str().unwrap().to_owned();
+        (text("id"), text("key"))
+    }
+
+    /// The devices this one sees.
+    #[track_caller]
+    fn devices(&self, key: &str) -> Vec<Value> {
+        let reply = self.by_key("GET /v1/devices", key, None);
+        assert_eq!(reply.status, 200, "{}", reply.body);
+        reply.json().as_array().unwrap().clone()
+    }
+
+    /// A sign-in begun on a page of Mélodie by a browser that has this session already. The provider is on
+    /// another site: the browser keeps its strict cookie to itself when it comes back.
+    #[track_caller]
+    fn sign_in_again(&mut self, subject: &str, email: &str, session: &str) -> String {
+        let begun = self.begin_with(&[("cookie", session)]);
+        let mut claims = self.provider.person(subject, email);
+        claims["nonce"] = json!(begun.nonce);
+        let token = self.provider.sign("JWT", &claims);
+        let code = self.provider.grant(&begun.challenge, &token);
+        let reply = self.come_back(&code, &begun.state, &begun.cookie);
+        reply.session().expect("a session")
+    }
+
+    async fn change(&self, sql: &'static str) {
+        let mut database = self.database.connect().await;
+        sqlx::raw_sql(sql).execute(&mut database).await.unwrap();
     }
 
     #[track_caller]
     fn begin(&mut self) -> Begun {
-        let reply = self.ask("GET /v1/sign-in", &[]);
+        self.begin_with(&[])
+    }
+
+    #[track_caller]
+    fn begin_with(&mut self, headers: &[(&str, &str)]) -> Begun {
+        let reply = self.ask("GET /v1/sign-in", headers);
         assert_eq!(
             reply.status, 303,
             "the browser is not sent to the provider: {}",
@@ -215,7 +305,7 @@ impl Server {
         );
         assert_eq!(reply.session(), None, "a session was given");
         let token = forge(&self.provider, "at+jwt", claims);
-        assert_eq!(self.with_token(&token), 401);
+        assert_eq!(self.with_token(&token), reply.status);
     }
 
     async fn refused_for(&self, reason: &str) {
@@ -570,16 +660,15 @@ async fn an_address_taken_out_of_the_configuration_is_refused_at_its_next_reques
     let mut server = Server::start().await;
     let first = server.sign_in("subject-1", FIRST);
     let second = server.sign_in("subject-2", SECOND);
-    let claims = server.provider.person("subject-1", FIRST);
-    let token = server.provider.sign("at+jwt", &claims);
+    let (_, key) = server.device("subject-1", FIRST);
     let request = format!("GET {RESERVED}");
     assert_eq!(server.with_session(&request, &first), 200);
-    assert_eq!(server.with_token(&token), 200);
+    assert_eq!(server.with_key(&request, &key), 200);
 
     let (database, provider) = server.end();
     let mut server = Server::start_with(database, provider, SECOND);
     assert_eq!(server.with_session(&request, &first), 401);
-    assert_eq!(server.with_token(&token), 401);
+    assert_eq!(server.with_key(&request, &key), 401);
     server.refused_for("unknown_account").await;
     // The first of the list from now on.
     assert_eq!(server.with_session(&request, &second), 200);
@@ -589,6 +678,7 @@ async fn an_address_taken_out_of_the_configuration_is_refused_at_its_next_reques
     let mut server = Server::start_with(database, provider, &format!("{FIRST},{SECOND}"));
     server.begin();
     assert_eq!(server.with_session(&request, &first), 200);
+    assert_eq!(server.with_key(&request, &key), 200);
     server.end();
 }
 
@@ -799,10 +889,8 @@ async fn a_page_and_an_application_ask_who_is_signed_in() {
         ("subject-2", SECOND, "listener"),
     ] {
         let session = server.sign_in(subject, email);
-        let claims = server.provider.person(subject, email);
-        let token = server.provider.sign("at+jwt", &claims);
-        server.secrets.push(token.clone());
-        let bearer = format!("Bearer {token}");
+        let (_, key) = server.device(subject, email);
+        let bearer = format!("Bearer {key}");
         for header in [
             ("cookie", session.as_str()),
             ("authorization", bearer.as_str()),
@@ -814,6 +902,473 @@ async fn a_page_and_an_application_ask_who_is_signed_in() {
         }
     }
     server.end();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_revoked_device_is_refused_at_its_next_request() {
+    let mut server = Server::start().await;
+    let (lost, lost_key) = server.device("subject-1", FIRST);
+    let (_, kept_key) = server.device("subject-1", FIRST);
+    let browser = server.sign_in("subject-1", FIRST);
+    let request = format!("GET {RESERVED}");
+    assert_eq!(server.with_key(&request, &lost_key), 200);
+
+    let address = format!("DELETE /v1/devices/{lost}");
+    assert_eq!(server.with_key(&address, &kept_key), 204);
+    assert_eq!(server.with_key(&request, &lost_key), 401);
+    server.refused_for("device_revoked").await;
+    assert_eq!(server.with_key(&request, &kept_key), 200);
+    assert_eq!(server.with_session(&request, &browser), 200);
+    assert!(
+        server
+            .devices(&kept_key)
+            .iter()
+            .all(|one| one["id"] != lost)
+    );
+    // It is over once.
+    assert_eq!(server.with_key(&address, &kept_key), 404);
+    server.end();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_revoked_browser_loses_its_session() {
+    let mut server = Server::start().await;
+    let (_, key) = server.device("subject-1", FIRST);
+    let lost = server.sign_in("subject-1", FIRST);
+    let kept = server.sign_in("subject-1", FIRST);
+    let seen = server.ask("GET /v1/devices", &[("cookie", &lost)]).json();
+    let seen = seen.as_array().unwrap();
+    let own: Vec<&Value> = seen.iter().filter(|one| one["current"] == true).collect();
+    assert_eq!((seen.len(), own.len()), (3, 1), "{seen:?}");
+    assert_eq!(own[0]["kind"], "web");
+
+    let address = format!("DELETE /v1/devices/{}", own[0]["id"].as_str().unwrap());
+    assert_eq!(server.with_key(&address, &key), 204);
+    let request = format!("GET {RESERVED}");
+    assert_eq!(server.with_session(&request, &lost), 401);
+    assert_eq!(server.with_session(&request, &kept), 200);
+    assert_eq!(server.with_key(&request, &key), 200);
+    server.end();
+}
+
+/// Neither seen nor changed, and nothing says that it exists.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_device_of_another_account_answers_like_one_that_does_not_exist() {
+    let mut server = Server::start().await;
+    let (theirs, their_key) = server.device("subject-2", SECOND);
+    let their_browser = server.sign_in("subject-2", SECOND);
+    let (own, key) = server.device("subject-1", FIRST);
+    let seen = server.devices(&key);
+    assert_eq!(seen.len(), 1, "an admin too sees their own alone: {seen:?}");
+    assert_eq!(seen[0]["id"], own);
+
+    let theirs_before = server.devices(&their_key);
+    assert_eq!(theirs_before.len(), 2);
+    let nobodys = Uuid::now_v7().to_string();
+    let name = json!({"name": "Taken"});
+    for (method, body) in [("PATCH", Some(&name)), ("DELETE", None)] {
+        let missing = server.by_key(&format!("{method} /v1/devices/{nobodys}"), &key, body);
+        assert_eq!(missing.status, 404, "{}", missing.body);
+        for one in &theirs_before {
+            let address = format!("{method} /v1/devices/{}", one["id"].as_str().unwrap());
+            let reply = server.by_key(&address, &key, body);
+            let said = |reply: &Reply| {
+                let mut headers = reply.headers.clone();
+                headers.retain(|(name, _)| name != "date");
+                (reply.status, headers, reply.body.clone())
+            };
+            assert_eq!(said(&reply), said(&missing), "{address}");
+        }
+    }
+    let names = |devices: &[Value]| {
+        let mut names: Vec<String> = devices
+            .iter()
+            .map(|one| format!("{} {}", one["id"], one["name"]))
+            .collect();
+        names.sort();
+        names
+    };
+    assert_eq!(names(&server.devices(&their_key)), names(&theirs_before));
+    assert!(theirs_before.iter().any(|one| one["id"] == theirs));
+    assert_eq!(server.with_session("GET /v1/account", &their_browser), 200);
+    server.end();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_access_token_registers_one_device_once() {
+    let mut server = Server::start().await;
+    let token = server.token("subject-1", FIRST);
+    let first = server.registers(&token);
+    assert_eq!(first.status, 201, "{}", first.body);
+    let (id, key) = (first.json()["id"].clone(), first.json()["key"].clone());
+    let key = key.as_str().unwrap();
+    assert_eq!(server.registers(&token).status, 401);
+    // Its signature written the other way it can be: the same token.
+    let twin = other_signature(&token);
+    assert_ne!(twin, token);
+    assert_eq!(server.registers(&twin).status, 401);
+    assert_eq!(server.devices(key).len(), 1);
+
+    // Once revoked, the device does not come back with the token it still holds.
+    let address = format!("DELETE /v1/devices/{}", id.as_str().unwrap());
+    assert_eq!(server.with_key(&address, key), 204);
+    assert_eq!(server.registers(&token).status, 401);
+    server.refused_for("token_used").await;
+    // The person does, by a new sign-in.
+    server.device("subject-1", FIRST);
+    server.begin();
+    server.end();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_token_sent_twice_at_once_registers_one_device() {
+    let mut server = Server::start().await;
+    server.lets_the_first_account_in();
+    let token = server.token("subject-1", FIRST);
+    server.secrets.push(token.clone());
+    let body = json!({"name": "An invented phone", "kind": "phone"}).to_string();
+    let headers = format!(
+        "authorization: Bearer {token}\r\ncontent-type: application/json\r\ncontent-length: {}\r\n\r\n{body}",
+        body.len() + 2
+    );
+    let sent: Vec<_> = (0..6)
+        .map(|_| send(server.address, "POST /v1/devices", &headers))
+        .collect();
+    let mut got = Vec::new();
+    for stream in sent {
+        let reply = Reply::read(&answer(stream));
+        if reply.status == 201 {
+            let key = reply.json()["key"].as_str().unwrap().to_owned();
+            server.secrets.push(key);
+        }
+        got.push(reply.status);
+    }
+    got.sort();
+    assert_eq!(got, [201, 401, 401, 401, 401, 401]);
+    server.end();
+}
+
+/// And a key registers nothing.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_access_token_opens_no_other_route() {
+    let mut server = Server::start().await;
+    let (id, key) = server.device("subject-1", FIRST);
+    let token = server.token("subject-1", FIRST);
+    let name = json!({"name": "Taken"});
+    for (request, body) in [
+        ("GET /v1/account".to_owned(), None),
+        (format!("GET {RESERVED}"), None),
+        ("GET /v1/devices".to_owned(), None),
+        (format!("PATCH /v1/devices/{id}"), Some(&name)),
+        (format!("DELETE /v1/devices/{id}"), None),
+        ("POST /v1/sign-out".to_owned(), None),
+    ] {
+        let reply = server.by_key(&request, &token, body);
+        assert_eq!(reply.status, 401, "{request}: {}", reply.body);
+    }
+    assert_eq!(server.registers(&key).status, 401);
+    // It was good, and still is.
+    assert_eq!(server.registers(&token).status, 201);
+    server.begin();
+    server.end();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_key_is_shown_once_and_only_its_hash_is_kept() {
+    let mut server = Server::start().await;
+    let (_, key) = server.device("subject-1", FIRST);
+    // 256 bits, 6 by character.
+    assert_eq!(key.len(), 43);
+    let seen = server.by_key("GET /v1/devices", &key, None).body;
+    assert!(!seen.contains(&key) && !seen.contains("key"), "{seen}");
+    let mut database = server.database.connect().await;
+    let (kept, bytes): (String, i32) =
+        sqlx::query_as("select devices::text, length(key) from devices")
+            .fetch_one(&mut database)
+            .await
+            .unwrap();
+    assert!(!kept.contains(&key), "the key itself is kept");
+    assert_eq!(bytes, 32);
+    server.begin();
+    server.end();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_device_unused_for_90_days_is_refused() {
+    let mut server = Server::start().await;
+    let (_, key) = server.device("subject-1", FIRST);
+    let request = format!("GET {RESERVED}");
+    assert_eq!(server.with_key(&request, &key), 200);
+    server
+        .change("update devices set last_used_at = now() - interval '89 days', created_at = now() - interval '1 year'")
+        .await;
+    assert_eq!(server.with_key(&request, &key), 200);
+    // This request counts: 90 days start again.
+    server
+        .change("update devices set last_used_at = last_used_at - interval '89 days'")
+        .await;
+    assert_eq!(server.with_key(&request, &key), 200);
+    server
+        .change("update devices set last_used_at = now() - interval '90 days'")
+        .await;
+    assert_eq!(server.with_key(&request, &key), 401);
+    server.refused_for("device_unused").await;
+
+    // One that registered and never came, which is what a lost answer leaves.
+    let (_, key) = server.device("subject-1", FIRST);
+    server
+        .change(
+            "update devices set created_at = now() - interval '90 days' where last_used_at is null",
+        )
+        .await;
+    assert_eq!(server.with_key(&request, &key), 401);
+    server.begin();
+    server.end();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_last_use_is_written_once_an_hour_at_most() {
+    let mut server = Server::start().await;
+    let (_, key) = server.device("subject-1", FIRST);
+    let mut database = server.database.connect().await;
+    assert!(server.devices(&key)[0]["last_used_at"].is_i64());
+    for (minutes, written) in [(59, false), (61, true)] {
+        sqlx::query("update devices set last_used_at = now() - make_interval(mins => $1)")
+            .bind(minutes)
+            .execute(&mut database)
+            .await
+            .unwrap();
+        server.devices(&key);
+        let recent: bool =
+            sqlx::query_scalar("select last_used_at > now() - interval '30 minutes' from devices")
+                .fetch_one(&mut database)
+                .await
+                .unwrap();
+        assert_eq!(recent, written, "{minutes} minutes later");
+    }
+    server.begin();
+    server.end();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_browser_that_ended_leaves_the_list() {
+    let mut server = Server::start().await;
+    let (_, key) = server.device("subject-1", FIRST);
+    let browsers = |server: &Server| {
+        let mut seen = server.devices(&key);
+        seen.retain(|one| one["kind"] == "web");
+        seen.len()
+    };
+    let mut session = server.sign_in("subject-1", FIRST);
+    for _ in 0..3 {
+        session = server.sign_in_again("subject-1", FIRST, &session);
+        assert_eq!(browsers(&server), 1, "the same browser signs in again");
+    }
+    let begun = server.begin_with(&[("cookie", &session)]);
+    let refused = server.come_back("invented", &begun.state, &begun.cookie);
+    assert_eq!(refused.status, 401);
+    assert_eq!(
+        server.with_session("GET /v1/account", &session),
+        200,
+        "a sign-in that fails ends nothing"
+    );
+    let headers = [("cookie", session.as_str()), ("origin", ORIGIN)];
+    assert_eq!(server.ask("POST /v1/sign-out", &headers).status, 204);
+    assert_eq!(browsers(&server), 0, "it signed out");
+    server.sign_in("subject-1", FIRST);
+    assert_eq!(browsers(&server), 1);
+    server
+        .change("update sessions set expires_at = now() - interval '1 second'")
+        .await;
+    assert_eq!(browsers(&server), 0, "its 7 days are over");
+    server.end();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_browser_is_named_by_its_program_and_its_system() {
+    let mut server = Server::start().await;
+    let (_, key) = server.device("subject-1", FIRST);
+    for (agent, name) in [
+        (
+            "Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0",
+            "Firefox, Linux",
+        ),
+        (
+            "Mozilla/5.0 (Windows NT 10.0) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0 Safari/537.36 Edg/140.0",
+            "Edge, Windows",
+        ),
+        (
+            "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1 Version/18.0 Mobile Safari/604.1",
+            "Safari, iPhone",
+        ),
+        ("<b>invented</b>", "Web"),
+    ] {
+        let begun = server.begin();
+        let mut claims = server.provider.person("subject-1", FIRST);
+        claims["nonce"] = json!(begun.nonce);
+        let token = server.provider.sign("JWT", &claims);
+        let code = server.provider.grant(&begun.challenge, &token);
+        let request = format!("GET /v1/sign-in/return?code={code}&state={}", begun.state);
+        let headers = [("cookie", begun.cookie.as_str()), ("user-agent", agent)];
+        let session = server.ask(&request, &headers).session();
+        server.secrets.push(session.expect("a session"));
+        let seen = server.devices(&key);
+        assert!(
+            seen.iter().any(|one| one["name"] == name),
+            "{name}: {seen:?}"
+        );
+    }
+    server.end();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_device_is_renamed() {
+    let mut server = Server::start().await;
+    let (id, key) = server.device("subject-1", FIRST);
+    let (_, other) = server.device("subject-1", FIRST);
+    let address = format!("PATCH /v1/devices/{id}");
+    let names = |server: &Server| {
+        let seen = server.devices(&key);
+        let one = seen.iter().find(|one| one["id"] == id).unwrap();
+        one["name"].as_str().unwrap().to_owned()
+    };
+    assert_eq!(names(&server), "An invented computer");
+    let longest = "é".repeat(100);
+    for (name, kept) in [
+        ("  In the kitchen ", "In the kitchen"),
+        (&longest, &longest),
+    ] {
+        let reply = server.by_key(&address, &other, Some(&json!({"name": name})));
+        assert_eq!(reply.status, 204, "{}", reply.body);
+        assert_eq!(names(&server), kept);
+    }
+    for wrong in [
+        json!({"name": " "}),
+        json!({"name": "a".repeat(101)}),
+        json!({"name": "two\nlines"}),
+        json!({"name": 7}),
+        json!({}),
+    ] {
+        let reply = server.by_key(&address, &key, Some(&wrong));
+        assert_eq!(reply.status, 400, "{wrong}: {}", reply.body);
+        assert_eq!(names(&server), longest);
+    }
+    server.begin();
+    server.end();
+}
+
+/// The person does not sign in again for it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_registration_that_cannot_be_read_does_not_use_the_token_up() {
+    let mut server = Server::start().await;
+    let token = server.token("subject-1", FIRST);
+    for wrong in [
+        json!({"name": "", "kind": "computer"}),
+        json!({"name": "A browser", "kind": "web"}),
+        json!({"name": "A lamp", "kind": "lamp"}),
+        json!({"name": "No kind"}),
+    ] {
+        let reply = server.by_key("POST /v1/devices", &token, Some(&wrong));
+        assert_eq!(reply.status, 400, "{wrong}: {}", reply.body);
+    }
+    assert_eq!(server.registers(&token).status, 201);
+    server.begin();
+    server.end();
+}
+
+/// The provider signs in; it is not asked afterwards.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_device_gets_in_while_the_provider_is_out_of_reach() {
+    let mut server = Server::start().await;
+    let (_, key) = server.device("subject-1", FIRST);
+    let session = server.sign_in("subject-1", FIRST);
+    let (database, provider) = server.end();
+    std::fs::remove_file(provider.authorities.path().join("invented.crt")).unwrap();
+    let server = Server::start_with(database, provider, FIRST);
+    let request = format!("GET {RESERVED}");
+    assert_eq!(server.ask("GET /v1/sign-in", &[]).status, 503);
+    assert_eq!(server.with_key(&request, &key), 200);
+    assert_eq!(server.with_session(&request, &session), 200);
+    server.end();
+}
+
+/// Those that can still get in stay.
+#[tokio::test(flavor = "multi_thread")]
+async fn devices_that_ended_are_forgotten() {
+    let mut server = Server::start().await;
+    let (_, key) = server.device("subject-1", FIRST);
+    server.sign_in("subject-1", FIRST);
+    server.devices(&key);
+    let (kept, provider) = server.end();
+    let mut database = kept.connect().await;
+    sqlx::raw_sql(
+        "insert into devices (id, account, name, kind, key, created_at, last_used_at, revoked_at)
+             select gen_random_uuid(), accounts.id, one.name, 'computer', one.name::bytea,
+                    now() - interval '1 year', now() - one.used * interval '1 day', now() - one.revoked * interval '1 day'
+             from accounts, (values ('used 89 days ago', 89, null), ('used 91 days ago', 91, null),
+                                    ('revoked 89 days ago', 200, 89), ('revoked 91 days ago', 1, 91))
+                            as one (name, used, revoked);
+         insert into devices (id, account, name, kind)
+             select gen_random_uuid(), id, 'browser that ended', 'web' from accounts;
+         insert into sessions (id, device, expires_at)
+             select 'ended'::bytea, id, now() - interval '1 second' from devices where name = 'browser that ended';
+         insert into tokens_used values ('old', now() - interval '1 second');",
+    )
+    .execute(&mut database)
+    .await
+    .unwrap();
+    let app = App {
+        database: PgPoolOptions::new()
+            .connect_with(kept.options())
+            .await
+            .unwrap(),
+        history: Uuid::nil(),
+        login: None,
+        music: None,
+    };
+    let mut job = Forget::default();
+    while job.batch(&app).await.unwrap() != Batch::Done {}
+    let left: Vec<String> =
+        sqlx::query_scalar("select name from devices order by convert_to(name, 'UTF8')")
+            .fetch_all(&mut database)
+            .await
+            .unwrap();
+    assert_eq!(
+        left,
+        [
+            "An invented computer",
+            "Web",
+            "revoked 89 days ago",
+            "used 89 days ago"
+        ]
+    );
+    let left: (i64, i64) = sqlx::query_as(
+        "select (select count(*) from sessions), (select count(*) from tokens_used)",
+    )
+    .fetch_one(&mut database)
+    .await
+    .unwrap();
+    assert_eq!(left, (1, 1), "the open session, and the token not expired");
+    drop(provider);
+}
+
+/// The same ES256 token with its other valid signature: `(r, n - s)` in place of `(r, s)`.
+fn other_signature(token: &str) -> String {
+    /// The order of the curve P-256.
+    const N: [u8; 32] = [
+        0xff, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+        0xff, 0xbc, 0xe6, 0xfa, 0xad, 0xa7, 0x17, 0x9e, 0x84, 0xf3, 0xb9, 0xca, 0xc2, 0xfc, 0x63,
+        0x25, 0x51,
+    ];
+    let (said, signature) = token.rsplit_once('.').unwrap();
+    let mut signature = BASE64_URL_SAFE_NO_PAD.decode(signature).unwrap();
+    let mut borrowed = 0;
+    for (byte, n) in signature[32..].iter_mut().zip(N).rev() {
+        let left = 256 + i32::from(n) - i32::from(*byte) - borrowed;
+        *byte = (left % 256) as u8;
+        borrowed = i32::from(left < 256);
+    }
+    format!("{said}.{}", BASE64_URL_SAFE_NO_PAD.encode(signature))
 }
 
 /// Before anything deletes them.
