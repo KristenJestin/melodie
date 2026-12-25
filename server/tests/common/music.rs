@@ -324,6 +324,39 @@ pub fn greedy(path: &Path) {
     file.write_all(&made[end..]).unwrap();
 }
 
+/// A library that a program loads before the others: the reads of the file of its standard input fail from the
+/// place that the variable `FAIL_FROM` says, as those of a disk do.
+pub fn failing_reads(library: &Path) {
+    const SOURCE: &str = r#"
+        #define _GNU_SOURCE
+        #include <dlfcn.h>
+        #include <errno.h>
+        #include <stdlib.h>
+        #include <sys/stat.h>
+        #include <unistd.h>
+        ssize_t read(int file, void *to, size_t size) {
+            ssize_t (*real)(int, void *, size_t) = dlsym(RTLD_NEXT, "read");
+            struct stat one, other;
+            char *from = getenv("FAIL_FROM");
+            if (from && fstat(file, &one) == 0 && fstat(0, &other) == 0 && S_ISREG(one.st_mode)
+                && one.st_ino == other.st_ino && one.st_dev == other.st_dev) {
+                off_t left = atoll(from) - lseek(file, 0, SEEK_CUR);
+                if (left <= 0) { errno = EIO; return -1; }
+                if ((off_t)size > left) size = left;
+            }
+            return real(file, to, size);
+        }
+    "#;
+    let source = library.with_extension("c");
+    fs::write(&source, SOURCE).unwrap();
+    let made = Command::new("cc")
+        .args(["-shared", "-fPIC", "-o"])
+        .args([library, &source])
+        .arg("-ldl")
+        .status();
+    assert!(made.unwrap().success(), "cc");
+}
+
 /// An ID3v2.4 tag with this title, and a text of its own (`TXXX`) for each of the others.
 pub fn id3(title: &str, others: &[(&str, &str)]) -> Vec<u8> {
     let mut frames: Vec<u8> = Vec::new();

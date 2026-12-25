@@ -43,6 +43,9 @@ jobs:
       - name: The image by itself
         timeout-minutes: 10
         run: deploy/test/image.sh "$IMAGE:$VERSION"
+      - name: The hashes of the sounds, by its own ffmpeg
+        timeout-minutes: 10
+        run: server/tests/image.sh "$IMAGE:$VERSION"
       - name: The install page, followed line by line
         if: always()
         timeout-minutes: 15

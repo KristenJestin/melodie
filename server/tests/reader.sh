@@ -21,6 +21,21 @@ elif [ -e "$0.slow" ]; then
 elif [ -e "$0.broken" ] && [ "$1" = read-sound ]; then
   # As by an ffmpeg that lacks a library.
   exit 127
+elif [ -e "$0.failing" ] && [ "$1" = read-sound ]; then
+  # The disk fails from this place of the file on.
+  read -r FAIL_FROM < "$0.failing"
+  export FAIL_FROM LD_PRELOAD="$0.failing.so"
+  exec "$0.real" "$@"
 else
+  if [ -e "$0.refusing" ] && [ "$1" = read-sound ]; then
+    # As by the system too, for the files whose path has this text.
+    read -r refused < "$0.refusing"
+    case "$2" in
+    *"$refused"*)
+      echo "$2" >> "$0.tried"
+      kill -KILL $$
+      ;;
+    esac
+  fi
   exec "$0.real" "$@"
 fi
