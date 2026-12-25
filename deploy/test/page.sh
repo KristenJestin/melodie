@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Follows docs/server-install.md line by line: every block marked `sh` is run, in order, in one shell.
-# Then checks what the page promises. It writes in /etc/hosts and takes the port 443: for the machine of
-# a CI run, thrown away afterwards, never for another.
+# Then checks what the page promises. It writes in /etc/hosts and in the settings of Docker, and takes
+# the port 443: for the machine of a CI run, thrown away afterwards, never for another.
 #
 #   deploy/test/page.sh <version of the image> [<address of the folder deploy/>]
 #
