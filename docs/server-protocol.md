@@ -241,9 +241,12 @@ talk: a like or a playlist edit made in one does not reach the other.
 - **The files are recognised all at once**, before anything is written: the tags of the new and changed files are read
   first, and their sound when it is needed. Two files that exchanged their names keep their ids. What was read is kept, so
   that a scan that is cut does not read it again. While a file is gone, a new one is therefore seen once they are all read.
-- **MusicBrainz ids that are absent do not differ.** At the same path, a file whose sound changed and that has no id to
-  compare is the same track, unless its new sound is the one of a file that is gone. Ids that have one in common, recording
-  or release track, do not differ either.
+- **MusicBrainz ids that are absent, on one side or on both, do not differ**: a known path is strong evidence, and a file is
+  more often replaced by a better copy than by another song. The limit: an unrelated song written over the same name, without
+  ids, inherits the likes and plays. Ids that have one in common, recording or release track, do not differ either.
+- **One exception at a known path**: without ids to compare, when the new sound is the one of exactly one known file that is
+  gone or whose path has another sound, it is that track, moved. The track that was at this path is then missing, unless it
+  is recognised elsewhere.
 - **The audio hash** is computed by the scan for a changed file, and for a new one that its id does not tell; else by a
   `heavy` job after the scan. `ffmpeg` takes the packets as they are, in a process of its own: 1 GB of memory, 60 s of
   computing for a file, and nothing else to read than this file. One that passes them is `too_large`, one without any sound is

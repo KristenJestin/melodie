@@ -81,6 +81,7 @@ pub fn recognise(arrivals: &[Arrival], candidates: &[Candidate]) -> Vec<Verdict>
     let places: HashMap<Uuid, usize> = places.map(|(at, it)| (it.id, at)).collect();
     let mut verdicts: Vec<Option<Verdict>> = vec![None; arrivals.len()];
     let mut free = vec![true; candidates.len()];
+    let mut given = vec![false; candidates.len()];
 
     // At the same path, it is the same unless both its sound and its ids are others.
     let mut unsure = Vec::new();
@@ -125,7 +126,10 @@ pub fn recognise(arrivals: &[Arrival], candidates: &[Candidate]) -> Vec<Verdict>
         for (arrived, gone) in alike.into_values() {
             match (arrived.as_slice(), gone.as_slice()) {
                 ([], _) | (_, []) => continue,
-                ([one], [other]) => verdicts[*one] = Some(Verdict::Is(*other)),
+                ([one], [other]) => {
+                    verdicts[*one] = Some(Verdict::Is(*other));
+                    given[*other] = true;
+                }
                 _ => {
                     for at in &arrived {
                         verdicts[*at] = Some(Verdict::Undecided(gone.clone()));
@@ -138,8 +142,9 @@ pub fn recognise(arrivals: &[Arrival], candidates: &[Candidate]) -> Vec<Verdict>
         }
     }
 
+    // A known path is worth more than a choice between several.
     for (at, here) in unsure {
-        if verdicts[at].is_none() && free[here] {
+        if !matches!(verdicts[at], Some(Verdict::Is(_))) && !given[here] {
             verdicts[at] = Some(Verdict::Is(here));
         }
     }
@@ -440,6 +445,7 @@ mod tests {
             // Nothing says that it is another.
             ((none, "a"), (none, "b"), Verdict::Is(0)),
             ((none, "a"), (ids(1, 1), "b"), Verdict::Is(0)),
+            ((ids(1, 1), "a"), (none, "b"), Verdict::Is(0)),
             // Changed before its hash was computed.
             ((none, ""), (ids(1, 1), "b"), Verdict::Is(0)),
             ((ids(1, 1), ""), (ids(2, 2), "b"), Verdict::New),
@@ -506,6 +512,27 @@ mod tests {
         assert_eq!(
             recognise(&arrivals, &candidates),
             [Verdict::New, Verdict::Is(0)]
+        );
+    }
+
+    #[test]
+    fn a_known_path_is_worth_more_than_a_choice_between_several() {
+        let none = ids(0, 0);
+        let candidates = [gone(1, none, "a"), gone(2, none, "b"), gone(3, none, "b")];
+        assert_eq!(
+            recognise(&[found(1, none, "b")], &candidates),
+            [Verdict::Is(0)]
+        );
+        // Two copies of what was there: neither is the one that moved.
+        let arrivals = [
+            found(1, none, "c"),
+            found(0, none, "a"),
+            found(0, none, "a"),
+        ];
+        let either = Verdict::Undecided(vec![0]);
+        assert_eq!(
+            recognise(&arrivals, &candidates),
+            [Verdict::Is(0), either.clone(), either]
         );
     }
 
