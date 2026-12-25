@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Follows docs/server-install.md line by line: every block marked `sh` is run, in order, in one shell.
-# Then checks what the page promises. It writes in /etc/hosts and takes the port 443: for the machine of
-# a CI run, thrown away afterwards, never for another.
+# Then checks what the page promises. It writes in /etc/hosts and in the settings of Docker, and takes
+# the port 443: for the machine of a CI run, thrown away afterwards, never for another.
 #
 #   deploy/test/page.sh <version of the image> [<address of the folder deploy/>]
 #
@@ -39,6 +39,8 @@ replace() {
 
 awk '/^```sh$/ { on = 1; next } /^```$/ { on = 0 } on' "$page" > "$work/steps.sh"
 replace 'https://raw.githubusercontent.com/KristenJestin/melodie/dev/deploy' "${2:-file://$root/deploy}"
+# A short outage of the site (503) is asked again, for half a minute at most. A file that is missing is not.
+replace 'curl -fsSO' 'curl --retry 5 -fsSO'
 replace 192.0.2.10 127.0.0.1
 replace MELODIE_VERSION=beta "MELODIE_VERSION=$1"
 
@@ -47,11 +49,29 @@ sudo mkdir -p /srv/music
 sudo chmod 777 /srv/music
 echo invented > /srv/music/track.flac
 
+# Some runners of GitHub have a program of their own on 127.0.0.2:443 (`egress-outbound-proxy`), which is not
+# ours to stop. Docker takes the ports of the page on every address, that one too: here it takes them on
+# 127.0.0.1 alone, the address of both names below. The compose file stays as it is.
+{ sudo cat /etc/docker/daemon.json 2> /dev/null || echo '{}'; } |
+  jq '."default-network-opts".bridge."com.docker.network.bridge.host_binding_ipv4" = "127.0.0.1"' > "$work/daemon.json"
+sudo install -D -m 644 "$work/daemon.json" /etc/docker/daemon.json
+sudo systemctl restart docker
+
+# Every machine gets such a neighbour, so that the check does not depend on the runner received.
+sudo python3 -m http.server 443 --bind 127.0.0.2 > /dev/null 2>&1 &
+until sudo ss -Htln 'sport = :443' | grep -q .; do
+  if [ "$SECONDS" -gt 60 ]; then echo 'nothing listens on 127.0.0.2:443' >&2; exit 1; fi
+  sleep 1
+done
+
 export COMPOSE_PROGRESS=quiet
 # `-v` and not `-x`: the lines as they are written, without what they generate.
 cd "$work"
-if ! bash -euvo pipefail steps.sh; then
+if ! bash -euvo pipefail steps.sh 2>&1 | tee "$work/output"; then
   echo 'FAILED: a line of the page'
+  if grep -q 'address already in use' "$work/output"; then
+    sudo ss -Htanp 'sport = :443' | sed 's/^/FAILED: the port 443 is held: /'
+  fi
   cd "$work/melodie" && docker compose ps --all && docker compose logs --tail 60
   exit 1
 fi
