@@ -23,6 +23,9 @@ use crate::config::Login;
 const FRESH: Duration = Duration::from_secs(60 * 60);
 /// Between two questions, whatever comes: a token can name any key it likes.
 const PAUSE: Duration = Duration::from_secs(5);
+/// The same when what is known would do and is only old: whoever asks waits for the answer.
+const OLD_PAUSE: Duration = Duration::from_secs(60);
+/// For the whole of an answer.
 const PATIENCE: Duration = Duration::from_secs(5);
 
 pub struct Provider {
@@ -88,24 +91,30 @@ impl Provider {
         }
     }
 
-    /// What the provider publishes, asked again when it is old or does not hold the key named. When the
-    /// provider does not answer, what was known still serves: a token is good until it expires.
+    /// What the provider publishes, with the key named if there is one: asked again when it is old or does not
+    /// hold it. When the provider does not answer, what was known still serves, and one request a minute
+    /// waits for it. Without the key named, the provider was asked since this call: else nobody can say that
+    /// the key is a wrong one, and the provider counts as unreachable.
     pub(super) async fn known(&self, key: Option<&str>) -> Result<Arc<Known>, Error> {
         let read = || self.known.read().expect("nothing panics with it").clone();
-        let enough = |known: &Option<Arc<Known>>| {
-            known.as_ref().is_some_and(|known| {
-                known.since.elapsed() < FRESH
-                    && key.is_none_or(|key| known.keys.find(key).is_some())
-            })
+        let holds = |known: &Known| key.is_none_or(|key| known.keys.find(key).is_some());
+        let enough = |known: &Known| known.since.elapsed() < FRESH && holds(known);
+        let called = Instant::now();
+        let (mut asked, pause) = match read().filter(|known| holds(known)) {
+            Some(known) if enough(&known) => return Ok(known),
+            Some(known) => match self.asked.try_lock() {
+                Ok(asked) => (asked, OLD_PAUSE),
+                // Somebody asks already.
+                Err(_) => return Ok(known),
+            },
+            None => (self.asked.lock().await, PAUSE),
         };
-        let known = read();
-        if enough(&known) {
-            return known.ok_or(Error::Unreachable);
-        }
-        let mut asked = self.asked.lock().await;
         // Another request may have asked meanwhile.
-        if !enough(&read()) && asked.is_none_or(|asked| asked.elapsed() > PAUSE) {
-            let answer = self.ask().await;
+        if !read().is_some_and(|known| enough(&known))
+            && asked.is_none_or(|asked| asked.elapsed() > pause)
+        {
+            let answer = tokio::time::timeout(PATIENCE, self.ask()).await;
+            let answer = answer.unwrap_or_else(|_| Err("it is too slow to answer".to_owned()));
             *asked = Some(Instant::now());
             match answer {
                 Ok(known) => {
@@ -114,7 +123,9 @@ impl Provider {
                 Err(cause) => tracing::warn!(cause, "the login provider cannot be asked"),
             }
         }
-        read().ok_or(Error::Unreachable)
+        read()
+            .filter(|known| holds(known) || known.since >= called)
+            .ok_or(Error::Unreachable)
     }
 
     async fn ask(&self) -> Result<Known, String> {
