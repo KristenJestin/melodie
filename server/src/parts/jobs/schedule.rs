@@ -25,6 +25,12 @@ pub(super) async fn ask_regularly(kind: Kind, schedule: Schedule, database: PgPo
 /// Adds a job, unless one of this kind waits or runs. Says whether it did.
 async fn ask(kind: &Kind, schedule: &Schedule, database: &PgPool) -> Result<bool, sqlx::Error> {
     let mut change = database.begin().await?;
+    // Two servers on one database may ask at the same instant: the second waits here for the end of the
+    // first one's transaction, and then sees its job.
+    sqlx::query("select pg_advisory_xact_lock(hashtext('melodie job ' || $1))")
+        .bind(kind.name)
+        .execute(&mut *change)
+        .await?;
     let present: bool = sqlx::query_scalar(
         "select exists (
              select from apalis.jobs
