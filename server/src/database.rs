@@ -2,13 +2,14 @@
 
 use std::time::Duration;
 
+use apalis_postgres::PostgresStorage;
 use sqlx::migrate::{Migrate, MigrateError, Migration, MigrationType, Migrator};
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 use sqlx::{PgPool, SqlSafeStr};
 use uuid::Uuid;
 
-/// Not SQLx's usual name: a library that brings its own migrations (apalis) keeps them there, and each
-/// would take those of the other for the ones of a newer version.
+/// Not SQLx's usual name, which a library that brings its own migrations could take: each would see those
+/// of the other as the ones of a newer version.
 const TABLE: &str = "melodie_migrations";
 
 #[derive(Debug)]
@@ -75,6 +76,19 @@ pub async fn migrate(pool: &PgPool, migrations: Vec<Migration>) -> Result<(), Er
         .max();
     tracing::info!(version, "the database is ready");
     Ok(())
+}
+
+/// The same for the queue of the jobs, whose migrations are apalis's. It keeps their record in its own
+/// schema and takes the same lock of PostgreSQL. A database whose queue is of a newer apalis is one of a
+/// newer server.
+pub async fn migrate_queue(pool: &PgPool) -> Result<(), Error> {
+    PostgresStorage::migrations()
+        .run(pool)
+        .await
+        .map_err(|error| match error {
+            MigrateError::VersionMissing(version) => Error::Newer(version),
+            error => Error::Migrate(error),
+        })
 }
 
 /// The id of this server's past, made at its first start.
