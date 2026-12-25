@@ -167,19 +167,27 @@ impl Job for Heavy {
     }
 }
 
-fn parts() -> Vec<Part> {
+/// The parts of the server with these jobs in place of its own, which would come among them at each start.
+fn parts_with(jobs: Vec<Kind>) -> Vec<Part> {
     let mut parts = parts::all();
+    for part in &mut parts {
+        part.jobs.clear();
+    }
     parts.push(Part {
-        jobs: vec![
-            Kind::of::<Counting>(),
-            Kind::of::<Failing>(),
-            Kind::of::<Patient>(),
-            Kind::of::<Outside>(),
-            Kind::of::<Heavy>(),
-        ],
+        jobs,
         ..Part::default()
     });
     parts
+}
+
+fn parts() -> Vec<Part> {
+    parts_with(vec![
+        Kind::of::<Counting>(),
+        Kind::of::<Failing>(),
+        Kind::of::<Patient>(),
+        Kind::of::<Outside>(),
+        Kind::of::<Heavy>(),
+    ])
 }
 
 /// Not a test: the server with the jobs of this file, as a process that a test can kill. It does what
@@ -221,6 +229,10 @@ struct Running {
 
 impl Running {
     async fn start(database: &Database) -> Running {
+        Running::start_with(database, parts()).await
+    }
+
+    async fn start_with(database: &Database, parts: Vec<Part>) -> Running {
         let config = Config {
             listen: SocketAddr::from(([127, 0, 0, 1], 0)),
             database: database.options(),
@@ -230,7 +242,7 @@ impl Running {
             },
             login: None,
         };
-        let server = Server::start(config, parts(), Arc::new(Invented))
+        let server = Server::start(config, parts, Arc::new(Invented))
             .await
             .unwrap_or_else(|error| panic!("{error}"));
         let address = server.address();
@@ -882,6 +894,196 @@ async fn a_job_that_cannot_be_read_is_given_up_and_its_content_is_not_logged() {
     let (_, said) = server.end();
     assert!(said.contains("cannot read this job"), "{said}");
     assert!(!said.contains("an-invented-title"), "{said}");
+}
+
+const SECOND: Duration = Duration::from_secs(1);
+const HOUR: Duration = Duration::from_secs(60 * 60);
+
+/// Done as soon as it is started.
+const QUICK: Outside = Outside {
+    batches: 1,
+    ms: 0,
+    fails: false,
+    done: 0,
+};
+
+/// Never done during a test.
+const LONG: Counting = Counting {
+    batches: 1000,
+    ms: 200,
+};
+
+/// The name of every job of the queue, whatever became of it.
+async fn names(pool: &PgPool) -> Vec<String> {
+    sqlx::query_scalar(
+        "select convert_from(job, 'UTF8')::jsonb ->> 'name' as name from apalis.jobs order by name",
+    )
+    .fetch_all(pool)
+    .await
+    .unwrap()
+}
+
+/// "How to verify" of the schedule, 1. The jobs of the server itself, and a queue that no worker looks at.
+#[tokio::test(flavor = "multi_thread")]
+async fn jobs_finished_more_than_7_days_ago_are_deleted_with_their_notes() {
+    let (database, pool) = database().await;
+    Running::start(&database).await.stop().await;
+    // The end of a job is also that of its last try: one that waits or runs has it too.
+    let cases = [
+        ("Done", false, 8, false),
+        ("Killed", true, 8, false),
+        ("Done", false, 6, true),
+        ("Killed", true, 6, true),
+        ("Killed", false, 8, true),
+        ("Pending", false, 8, true),
+        ("Failed", false, 8, true),
+        ("Running", false, 8, true),
+    ];
+    let mut expected = Vec::new();
+    for (status, cancelled, days, stays) in cases {
+        let id = format!("{status}, cancelled: {cancelled}, {days} days");
+        sqlx::query(
+            "with job as (
+                 insert into apalis.jobs (id, job_type, job, status, done_at)
+                 values ($1, 'invented', convert_to('{\"name\": \"invented\", \"job\": null}', 'UTF8'), $2,
+                         now() - make_interval(days => $3))
+                 returning id
+             )
+             insert into job_notes (job, reason, cancelled) select id, 'invented', $4 from job",
+        )
+        .bind(&id)
+        .bind(status)
+        .bind(days)
+        .bind(cancelled)
+        .execute(&pool)
+        .await
+        .unwrap();
+        if stays {
+            expected.push(id);
+        }
+    }
+    // More than one batch.
+    sqlx::raw_sql(
+        "insert into apalis.jobs (id, job_type, job, status, done_at)
+             select 'old ' || n, 'invented', '{}', 'Done', now() - interval '8 days' from generate_series(1, 1200) n;
+         insert into job_notes (job, reason) select 'old ' || n, 'invented' from generate_series(1, 1200) n;",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let server = Running::start_with(&database, parts::all()).await;
+    wait(
+        &pool,
+        "select count(*) <= 6 from apalis.jobs where job_type = 'invented'",
+    )
+    .await;
+    wait(
+        &pool,
+        "select exists (select from apalis.jobs where job_type = 'upkeep' and status = 'Done')",
+    )
+    .await;
+    expected.sort();
+    for left in [
+        "select id from apalis.jobs where job_type = 'invented'",
+        "select job from job_notes where reason = 'invented'",
+    ] {
+        let mut left: Vec<String> = sqlx::query_scalar(left).fetch_all(&pool).await.unwrap();
+        left.sort();
+        assert_eq!(left, expected);
+    }
+    server.stop().await;
+}
+
+/// "How to verify" of the schedule, 2.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_kind_with_an_interval_is_asked_for_at_the_start_and_after_it() {
+    let (database, pool) = database().await;
+    let kinds = vec![Kind::every(4 * SECOND, &QUICK), Kind::of::<Failing>()];
+    let server = Running::start_with(&database, parts_with(kinds)).await;
+    wait(&pool, "select count(*) = 1 from apalis.jobs").await;
+    let first = Instant::now();
+    wait(&pool, "select count(*) = 2 from apalis.jobs").await;
+    let after = first.elapsed();
+    assert!(after > 3 * SECOND, "asked for again after {after:?}");
+    assert_eq!(names(&pool).await, ["outside", "outside"]);
+    server.stop().await;
+}
+
+/// "How to verify" of the schedule, 3. One runs, the other waits for its next try; after the stop, both wait.
+#[tokio::test(flavor = "multi_thread")]
+async fn no_second_job_is_asked_for_while_one_waits_or_runs() {
+    let (database, pool) = database().await;
+    let parts = || {
+        parts_with(vec![
+            Kind::every(SECOND, &LONG),
+            Kind::every(SECOND, &Patient),
+        ])
+    };
+    let expected = ["counting", "patient"];
+    let server = Running::start_with(&database, parts()).await;
+    wait(&pool, "select count(*) >= 2 from apalis.jobs").await;
+    // Three intervals.
+    tokio::time::sleep(3 * SECOND + SECOND / 2).await;
+    assert_eq!(names(&pool).await, expected, "at the interval");
+    server.stop().await;
+
+    sqlx::query("truncate begun").execute(&pool).await.unwrap();
+    let server = Running::start_with(&database, parts()).await;
+    wait(&pool, "select count(*) >= 1 from begun").await;
+    tokio::time::sleep(2 * SECOND).await;
+    assert_eq!(names(&pool).await, expected, "after a stop and a start");
+    server.stop().await;
+}
+
+/// "How to verify" of the schedule, 4.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stop_longer_than_the_interval_leaves_one_job_to_ask_for() {
+    let (database, pool) = database().await;
+    let parts = || parts_with(vec![Kind::every(HOUR, &QUICK)]);
+    let done = "select count(*) >= 1 and bool_and(status = 'Done') from apalis.jobs";
+    let server = Running::start_with(&database, parts()).await;
+    wait(&pool, done).await;
+    server.stop().await;
+    // As five hours of stop would leave it.
+    sqlx::query(
+        "update apalis.jobs set run_at = run_at - interval '5 hours', done_at = done_at - interval '5 hours'",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let server = Running::start_with(&database, parts()).await;
+    wait(&pool, "select count(*) >= 2 from apalis.jobs").await;
+    wait(&pool, done).await;
+    tokio::time::sleep(3 * SECOND).await;
+    assert_eq!(names(&pool).await, ["outside", "outside"]);
+    server.stop().await;
+}
+
+/// Two servers on one database, each asking before the other's job can be seen.
+#[tokio::test(flavor = "multi_thread")]
+async fn two_servers_that_ask_at_the_same_instant_add_one_job() {
+    let (database, pool) = database().await;
+    Running::start(&database).await.stop().await;
+    sqlx::raw_sql(
+        "create function slowly() returns trigger language plpgsql as
+             $$ begin perform pg_sleep(2); return new; end $$;
+         create trigger slowly before insert on apalis.jobs for each row execute function slowly();",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let parts = || parts_with(vec![Kind::every(HOUR, &LONG)]);
+    let (one, other) = tokio::join!(
+        Running::start_with(&database, parts()),
+        Running::start_with(&database, parts()),
+    );
+    wait(&pool, "select count(*) >= 1 from apalis.jobs").await;
+    tokio::time::sleep(4 * SECOND).await;
+    assert_eq!(names(&pool).await, ["counting"]);
+    one.stop().await;
+    other.stop().await;
 }
 
 /// The queue has its own migrations: a newer one is also a newer server.
