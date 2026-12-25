@@ -167,6 +167,7 @@
     },
     "securitySchemes": {
       "account": {
+        "description": "An access token of the login provider. The web pages send their session cookie instead.",
         "scheme": "bearer",
         "type": "http"
       }
@@ -341,6 +342,126 @@
           {}
         ],
         "summary": "Which server this is, and where to sign in."
+      }
+    },
+    "/v1/sign-in": {
+      "get": {
+        "operationId": "begin",
+        "responses": {
+          "303": {
+            "description": "To the login provider"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "No login provider is configured"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The login provider does not answer"
+          }
+        },
+        "security": [
+          {}
+        ],
+        "summary": "Sends the browser to the login page of the provider."
+      }
+    },
+    "/v1/sign-in/return": {
+      "get": {
+        "operationId": "finish",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "state",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "code",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "error",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "303": {
+            "description": "Signed in: to the page of the server, with a session cookie"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "This return is not good: sign in again"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "This person has no account here"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The login provider does not answer"
+          }
+        },
+        "security": [
+          {}
+        ],
+        "summary": "The return from the login page: checks who came and gives the browser its session."
+      }
+    },
+    "/v1/sign-out": {
+      "post": {
+        "operationId": "sign_out",
+        "responses": {
+          "204": {
+            "description": "The session is over"
+          }
+        },
+        "security": [
+          {
+            "account": []
+          }
+        ],
+        "summary": "Ends the session of this browser. The one it may have at the provider is not Mélodie's to end."
       }
     }
   }
