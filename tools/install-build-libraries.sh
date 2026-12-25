@@ -9,8 +9,7 @@ set -eu
 # `dbus` provides the `dbus-daemon` the daemon test starts privately; without it the MPRIS checks
 # are skipped. The rest is what the window (GPUI) links against: fonts, keyboard maps, Wayland and
 # X11, and libmpv for the sound.
-sudo apt-get update
-sudo apt-get install -y \
+"$(dirname "$0")/../.github/packages/install.sh" \
   dbus \
   libfontconfig-dev \
   libfreetype-dev \
