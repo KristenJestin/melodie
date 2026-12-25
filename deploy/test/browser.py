@@ -135,12 +135,15 @@ def run(session):
     print(f"what the policy of the pages refused: {refused or 'nothing'}")
 
     # The provider still knows this browser: nothing is typed, and nothing is pressed.
-    with http.server.HTTPServer(("127.0.0.1", 0), Application) as application:
+    # One thread per connection: Chrome can open one in advance and say nothing there.
+    with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Application) as application:
         threading.Thread(target=application.serve_forever, daemon=True).start()
         back = f"http://127.0.0.1:{application.server_port}/sign-in/return"
         ask("POST", f"{session}/url", {"url": to_the_provider(back)})
         until("the return to the computer", lambda: script("return document.title") == "the application")
-        application.shutdown()
+        stop = threading.Thread(target=application.shutdown, daemon=True)
+        stop.start()
+        stop.join(10)
     print("the application of a computer: the browser came back to its port")
 
     back = "io.github.kristenjestin.melodie:/sign-in/return"
