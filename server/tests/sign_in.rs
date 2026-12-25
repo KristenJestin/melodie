@@ -199,15 +199,16 @@ impl Server {
         reply.json().as_array().unwrap().clone()
     }
 
-    /// A sign-in from a browser that holds these cookies already.
+    /// A sign-in begun on a page of Mélodie by a browser that has this session already. The provider is on
+    /// another site: the browser keeps its strict cookie to itself when it comes back.
     #[track_caller]
-    fn sign_in_again(&mut self, subject: &str, email: &str, cookies: &str) -> String {
-        let begun = self.begin();
+    fn sign_in_again(&mut self, subject: &str, email: &str, session: &str) -> String {
+        let begun = self.begin_with(&[("cookie", session)]);
         let mut claims = self.provider.person(subject, email);
         claims["nonce"] = json!(begun.nonce);
         let token = self.provider.sign("JWT", &claims);
         let code = self.provider.grant(&begun.challenge, &token);
-        let reply = self.come_back(&code, &begun.state, &format!("{}; {cookies}", begun.cookie));
+        let reply = self.come_back(&code, &begun.state, &begun.cookie);
         reply.session().expect("a session")
     }
 
@@ -218,7 +219,12 @@ impl Server {
 
     #[track_caller]
     fn begin(&mut self) -> Begun {
-        let reply = self.ask("GET /v1/sign-in", &[]);
+        self.begin_with(&[])
+    }
+
+    #[track_caller]
+    fn begin_with(&mut self, headers: &[(&str, &str)]) -> Begun {
+        let reply = self.ask("GET /v1/sign-in", headers);
         assert_eq!(
             reply.status, 303,
             "the browser is not sent to the provider: {}",
@@ -1158,6 +1164,14 @@ async fn a_browser_that_ended_leaves_the_list() {
         session = server.sign_in_again("subject-1", FIRST, &session);
         assert_eq!(browsers(&server), 1, "the same browser signs in again");
     }
+    let begun = server.begin_with(&[("cookie", &session)]);
+    let refused = server.come_back("invented", &begun.state, &begun.cookie);
+    assert_eq!(refused.status, 401);
+    assert_eq!(
+        server.with_session("GET /v1/account", &session),
+        200,
+        "a sign-in that fails ends nothing"
+    );
     let headers = [("cookie", session.as_str()), ("origin", ORIGIN)];
     assert_eq!(server.ask("POST /v1/sign-out", &headers).status, 204);
     assert_eq!(browsers(&server), 0, "it signed out");

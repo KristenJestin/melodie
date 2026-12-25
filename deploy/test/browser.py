@@ -114,6 +114,13 @@ def run(session):
     said = until("the account", lambda: script(f"const one = {account}; return one && `${{one.title}}, ${{one.dataset.role}}`"))
     print(f"that page knows who came: {said}")
 
+    # The provider is another site: the browser does not send its session when it comes back from there.
+    script("window.before = true; location.assign('/v1/sign-in')")
+    until("the second return", lambda: script(f"return !window.before && location.href === '{melodie}/' && !!{account}"))
+    browsers = script("return fetch('/v1/devices').then((said) => said.json())"
+                      ".then((all) => all.filter((one) => one.kind === 'web').length)")
+    print(f"signed in again, browsers in the list: {browsers}")
+
     press("the account menu", account)
     press("the sign-out", "[...document.querySelectorAll('[role=menuitem]')].at(-1)")
     until("the sign-in again", lambda: script(f"return {sign_in}"))
