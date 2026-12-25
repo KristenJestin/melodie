@@ -59,7 +59,8 @@ const HOUR: Duration = Duration::from_secs(60 * 60);
 ///
 /// Killed at any moment, a job is started again from that value. So **what is left to do is read from
 /// the database, not from the job**, and a batch that was cut can run twice: it saves its work in one
-/// transaction, and writes the same thing the second time.
+/// transaction, and writes the same thing the second time. Even the last batch: when the database goes away
+/// just after it, the end of the job is not written and the job runs again.
 pub trait Job: Serialize + DeserializeOwned + Send + 'static {
     /// Kept in the queue: it never changes.
     const NAME: &'static str;
@@ -68,7 +69,7 @@ pub trait Job: Serialize + DeserializeOwned + Send + 'static {
     const PRIORITY: u16 = 0;
     /// How long to wait after each failure. After the last one, the job is given up.
     /// The death of the server in the middle of the job is a failure too: without a retry, the job does
-    /// not go on after it. A stop is not, nor a database that goes away while the server runs.
+    /// not go on after it. A stop is not, unless the database does not answer during it either.
     ///
     /// How many tries a job has is fixed when it is asked for; the waits are those of the running version.
     const RETRIES: &'static [Duration] = &[
