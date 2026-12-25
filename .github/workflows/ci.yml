@@ -121,6 +121,14 @@ jobs:
     if: fromJSON(needs.changes.outputs.parts).design
     uses: ./.github/workflows/design.yml
 
+  # dependencies: never on a push, `.github/parts/dependencies.only` says why
+  dependencies:
+    needs: changes
+    if: fromJSON(needs.changes.outputs.parts).dependencies
+    permissions:
+      contents: read
+    uses: ./.github/workflows/dependencies.yml
+
   # The one required check of the build. It always runs: GitHub takes a required check that is skipped
   # for a green one.
   verify:
@@ -144,6 +152,9 @@ jobs:
 
       # design
       - design
+
+      # dependencies
+      - dependencies
 
     runs-on: ubuntu-latest
     steps:
