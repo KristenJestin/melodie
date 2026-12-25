@@ -396,12 +396,14 @@ background = "#eff1f5"
     }
 
     /// What `omarchy-theme-set` does: build the next theme, remove the current one, rename.
-    fn switch_theme(o: &Omarchy, colors: &str) {
+    /// `halfway` runs while there is no current theme.
+    fn switch_theme(o: &Omarchy, colors: &str, halfway: impl FnOnce()) {
         let current = o.watched().unwrap();
         let next = current.join("next-theme");
         std::fs::create_dir_all(&next).unwrap();
         std::fs::write(next.join("colors.toml"), colors).unwrap();
         std::fs::remove_dir_all(current.join("theme")).unwrap();
+        halfway();
         std::fs::rename(&next, current.join("theme")).unwrap();
     }
 
@@ -623,7 +625,7 @@ background = "#eff1f5"
             tx.send(p).is_ok()
         })
         .expect("a watch");
-        switch_theme(&o, LATTE);
+        switch_theme(&o, LATTE, || {});
         let p = recv(&rx).expect("the new palette");
         assert_eq!(hex(p.bg), "#eff1f5");
         // the files go away
@@ -645,11 +647,30 @@ background = "#eff1f5"
             tx.send(p).is_ok()
         })
         .expect("a watch");
-        switch_theme(&o, LATTE);
+        switch_theme(&o, LATTE, || {});
         assert!(recv(&rx).is_some());
         assert!(
             rx.recv_timeout(Duration::from_millis(600)).is_err(),
             "the removal in the middle of the switch is not reported"
         );
+    }
+
+    #[test]
+    fn a_switch_slower_than_the_settling_is_not_a_fallback() {
+        let dir = tempfile::tempdir().unwrap();
+        let o = fake_omarchy(dir.path(), "omarchy", Some(TOKYO));
+        let (tx, rx) = std::sync::mpsc::channel();
+        let _w = watch(o.clone(), Duration::from_millis(100), move |p| {
+            tx.send(p).is_ok()
+        })
+        .expect("a watch");
+        switch_theme(&o, LATTE, || {
+            assert!(
+                rx.recv_timeout(Duration::from_secs(1)).is_err(),
+                "nothing is reported while the next theme waits for its place"
+            );
+        });
+        let p = recv(&rx).expect("the new palette");
+        assert_eq!(hex(p.bg), "#eff1f5");
     }
 }
