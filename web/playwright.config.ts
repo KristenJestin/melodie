@@ -1,7 +1,8 @@
 import { defineConfig } from "@playwright/test"
 
-// The built pages, with the headers of vite.config.ts: what the server sends.
-const served = (mode: string, port: number) => ({ command: `npx vite preview --outDir ${mode} --port ${port}`, url: `http://localhost:${port}/theme.js` })
+// The built pages, with the headers of vite.config.ts: what the server sends. Vite allows one preview per project
+// unless it is told otherwise, and there are two here.
+const served = (mode: string, port: number) => ({ command: `npx vite preview --outDir ${mode} --port ${port} --bypass-lock`, url: `http://localhost:${port}/theme.js` })
 
 export default defineConfig({
   forbidOnly: true,
