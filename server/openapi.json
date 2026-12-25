@@ -163,6 +163,29 @@
           "code"
         ],
         "type": "object"
+      },
+      "Role": {
+        "enum": [
+          "admin",
+          "listener"
+        ],
+        "type": "string"
+      },
+      "SignedIn": {
+        "properties": {
+          "email": {
+            "description": "The address of the account in the server's configuration: its name here.",
+            "type": "string"
+          },
+          "role": {
+            "$ref": "#/components/schemas/Role"
+          }
+        },
+        "required": [
+          "email",
+          "role"
+        ],
+        "type": "object"
       }
     },
     "securitySchemes": {
@@ -215,6 +238,29 @@
           {}
         ],
         "summary": "Able to answer: the database does."
+      }
+    },
+    "/v1/account": {
+      "get": {
+        "operationId": "account",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SignedIn"
+                }
+              }
+            },
+            "description": "The account of this request"
+          }
+        },
+        "security": [
+          {
+            "account": []
+          }
+        ],
+        "summary": "Who is signed in."
       }
     },
     "/v1/admin/jobs": {

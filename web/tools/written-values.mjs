@@ -49,11 +49,12 @@ export function written(text) {
   )
 }
 
-// What the script of the tokens writes, and the drawing of the mark, whose numbers are the drawing itself.
-const exempt = ["src/tokens.css", "src/theme.css", "src/components/mark-line.ts"]
+// What is generated (the tokens, the client of the server), and the drawing of the mark, whose numbers are the
+// drawing itself.
+const exempt = /^src\/(?:tokens\.css|theme\.css|client\/.*|components\/mark-line\.ts)$/
 
 function main() {
-  const files = globSync("{src,components-page}/**/*.{ts,tsx,css}", { cwd: web }).filter((file) => !exempt.includes(file))
+  const files = globSync("{src,components-page}/**/*.{ts,tsx,css}", { cwd: web }).filter((file) => !exempt.test(file))
   const found = files.sort().flatMap((file) => written(readFileSync(join(web, file), "utf8")).map(({ line, what, value }) => `web/${file}:${line}: ${what} is written, ${value}`))
   for (const line of found) console.error(line)
   console.log(`${files.length} files read, ${found.length} values written`)

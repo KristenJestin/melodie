@@ -25,6 +25,33 @@ test("the keyboard alone reaches everything, and the focus is seen", async ({ pa
   expect(missed).toEqual([])
 })
 
+test("what is focused is never under the title that stays, nor does the focus make it jump", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 400 })
+  // From the end to the start: each focus scrolls up, towards the title.
+  let rows = 0
+  for (;;) {
+    await page.keyboard.press("Shift+Tab")
+    if (await page.evaluate(() => document.activeElement === document.body)) break
+    const now = await page.evaluate(async () => {
+      const one = document.activeElement!
+      const title = document.querySelector(".page-title")!
+      if (title.contains(one)) return
+      const bars = [title.getBoundingClientRect().bottom]
+      for (let i = 0; i < 3; i++) {
+        await new Promise(requestAnimationFrame)
+        bars.push(title.getBoundingClientRect().bottom)
+      }
+      return { name: one.getAttribute("aria-label") ?? one.textContent, row: !!one.closest("tr"), under: bars.at(-1)! - one.getBoundingClientRect().top, bar: bars.at(-1)!, scrolled: document.querySelector("main")!.scrollTop }
+    })
+    if (!now) continue
+    if (now.row) rows++
+    expect(now.under, `how much of "${now.name}" is under the title`).toBeLessThanOrEqual(0)
+    // Once the page is scrolled past it, the title is one line, always at the same place.
+    if (now.scrolled > 100) expect(now.bar).toBeCloseTo(52, 0)
+  }
+  expect(rows).toBeGreaterThan(5)
+})
+
 test("a menu opens, moves and closes with the keyboard, and gives the focus back", async ({ page }) => {
   const button = shown(page, "Menu").getByRole("button")
   await button.focus()

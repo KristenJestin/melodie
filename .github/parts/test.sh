@@ -71,7 +71,8 @@ touches 'core/ tests android, core, player and window' 'android core player wind
 touches 'android/ alone tests only android' android android/app/build.gradle.kts android/bindings/src/lib.rs
 touches 'desktop/window/ alone does not test the player' window desktop/window/src/main.rs
 touches 'desktop/player/ alone does not test the window' player desktop/player/src/main.rs
-touches 'server/ alone tests the server and its image' 'image server' server/src/main.rs server/openapi.json
+touches 'server/ alone tests the server and its image' 'image server' server/src/main.rs
+touches 'the description of the routes tests the client of the web too' 'image server web' server/openapi.json
 touches 'what makes and starts the image tests it' image Dockerfile .dockerignore deploy/compose.yml
 touches 'the page CI follows tests the image' image docs/server-install.md
 touches 'docs/ beside a part tests the part' window docs/product.md desktop/window/src/main.rs
@@ -79,14 +80,15 @@ touches 'two parts are both tested' 'player window' desktop/window/src/main.rs d
 touches 'tools/ and dist/ test the player' player tools/package.sh dist/install.sh
 touches 'what semantic-release reads tests the player' player package.json .releaserc.json
 touches 'design/ alone tests the tokens' design design/tokens.json
-touches 'the CSS written from the tokens tests them and the web' 'design web' web/src/tokens.css
-touches 'the theme written from the tokens tests them and the web' 'design web' web/src/theme.css
-touches 'web/ alone tests the web' web web/src/main.tsx web/package.json
+touches 'the CSS written from the tokens tests them and the web' 'design image web' web/src/tokens.css
+touches 'the theme written from the tokens tests them and the web' 'design image web' web/src/theme.css
+touches 'web/ alone tests the web and the image that holds it' 'image web' web/src/main.tsx web/package.json
+touches 'the policy of the pages tests the server too' 'image server web' web/policy.txt
 touches 'the numbers of the mark test the web' 'design web' design/poses.json
 touches 'the list of system libraries tests everything' everything tools/install-build-libraries.sh
 touches 'Cargo.lock tests everything and asks for the flaws' 'everything and the flaws' Cargo.lock
 touches 'the lockfile of the root asks for the flaws' 'dependencies player' package-lock.json
-touches 'the lockfile of the web asks for the flaws' 'dependencies web' web/package-lock.json
+touches 'the lockfile of the web asks for the flaws' 'dependencies image web' web/package-lock.json
 touches 'a flaw accepted for a time asks for the flaws alone' dependencies deny.toml osv-scanner.toml
 touches 'the check of the flaws asks for them' 'everything and the flaws' .github/dependencies/check.sh
 touches 'the root Cargo.toml tests everything' everything Cargo.toml

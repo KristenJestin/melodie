@@ -4,7 +4,7 @@
   browser.py <chromedriver> <Mélodie> <e-mail address> <file that holds the password>
 
 What sign-in.py cannot say: that the page works, that a browser takes the cookies, and that a page of Mélodie
-has the session although the browser came from another site. Certificates are not checked here, which would
+has the session although the browser came from another site. It uses the pages as a person does. Certificates are not checked here, which would
 need the settings of the machine: sign-in.py and the server check them.
 """
 
@@ -61,7 +61,13 @@ def run(session):
         field = until(f"the field {name}", find)
         ask("POST", f"{field}/value", {"text": text + ENTER})
 
-    ask("POST", f"{session}/url", {"url": f"{melodie}/v1/sign-in"})
+    def press(what, find):
+        found = until(what, lambda: script(f"return {find}"))
+        ask("POST", f"{session}/element/{found[ELEMENT]}/click")
+
+    sign_in = "[...document.querySelectorAll('main button')].find((one) => /Sign in|Se connecter/.test(one.textContent))"
+    ask("POST", f"{session}/url", {"url": f"{melodie}/"})
+    press("the button that signs in", sign_in)
     write("email", email)
     write("password", secret)
     until("the return", lambda: ask("GET", f"{session}/url") == f"{melodie}/")
@@ -72,12 +78,23 @@ def run(session):
     print(f"the cookie: {held['sameSite']}, HttpOnly {held['httpOnly']}, Secure {held['secure']}")
     print(f"cookies left: {len(cookies)}")
 
-    # Asked by the page the browser came back to, as the web application will ask everything.
-    script("location.href = '/v1/admin/jobs'")
-    until("the next page", lambda: ask("GET", f"{session}/url") == f"{melodie}/v1/admin/jobs")
-    said = until("its text", lambda: script("return document.readyState === 'complete' && document.body.textContent"))
-    # The list of the jobs, whatever is in it.
-    print(f"what that page asks: {'signed in' if said.strip().startswith('[') else said[:500]}")
+    # Asked with `fetch` by the page the browser came back to, although it came from another site.
+    account = "document.querySelector('[data-role]')"
+    said = until("the account", lambda: script(f"const one = {account}; return one && `${{one.title}}, ${{one.dataset.role}}`"))
+    print(f"that page knows who came: {said}")
+
+    press("the account menu", account)
+    press("the sign-out", "[...document.querySelectorAll('[role=menuitem]')].at(-1)")
+    until("the sign-in again", lambda: script(f"return {sign_in}"))
+    print("after the sign-out: the sign-in")
+
+    ask("POST", f"{session}/url", {"url": f"{melodie}/v1/sign-in/return?state=invented&code=invented"})
+    said = until("the refusal", lambda: script("return document.querySelector('h1')?.textContent"))
+    print(f"a return that is refused: {said}")
+
+    said = ask("POST", f"{session}/se/log", {"type": "browser"})
+    refused = [entry["message"][:300] for entry in said if "Content Security Policy" in entry["message"]]
+    print(f"what the policy of the pages refused: {refused or 'nothing'}")
 
 
 with subprocess.Popen([driver, f"--port={PORT}"], stdout=subprocess.DEVNULL) as process:
@@ -86,7 +103,8 @@ with subprocess.Popen([driver, f"--port={PORT}"], stdout=subprocess.DEVNULL) as 
         wanted = {
             "browserName": "chrome",
             "acceptInsecureCerts": True,
-            "goog:chromeOptions": {"args": ["--headless=new"]},
+            "goog:chromeOptions": {"args": ["--headless=new", "--lang=en", "--window-size=1280,900"]},
+            "goog:loggingPrefs": {"browser": "ALL"},
         }
         session = f"/session/{ask('POST', '/session', {'capabilities': {'alwaysMatch': wanted}})['sessionId']}"
         try:

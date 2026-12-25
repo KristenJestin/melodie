@@ -63,6 +63,12 @@ docker run --detach --name "$run-server" --network "$run" --publish 127.0.0.1::8
   "$image" > /dev/null
 
 report '/readyz answers with an empty PostgreSQL' 200 "$(readyz 200)"
+pages=http://$(docker port "$run-server" 8080/tcp | head -n 1)
+report 'a page asked by its address opens' '200 text/html; charset=utf-8' "$(curl -s -o "$work/page" -w '%{http_code} %{content_type}' "$pages/any/page")"
+for file in $(grep -oE '/(assets/[^"]+|theme\.js)' "$work/page"); do
+  report "the page finds $file" 200 "$(curl -s -o /dev/null -w '%{http_code}' "$pages$file")"
+done
+report 'an unknown address of the API is an error' '404 application/problem+json' "$(curl -s -o /dev/null -w '%{http_code} %{content_type}' "$pages/v1/unknown")"
 docker stop "$run-database" > /dev/null
 report '/readyz says when PostgreSQL is gone' 503 "$(readyz 503)"
 docker logs "$run-server"
@@ -72,7 +78,7 @@ report 'the folder /music of the image cannot be written' refused "$(inside touc
 report 'the folder /cache can be written' written "$(inside touch /cache/new > /dev/null && echo written || echo refused)"
 report 'ffmpeg runs' 'ffmpeg version' "$(inside ffmpeg -version | head -n 1 | cut -d ' ' -f 1,2)"
 # shellcheck disable=SC2016
-report 'there is no build tool' '' "$(inside sh -c 'for tool in cargo rustc cc gcc g++ clang c++ ld as make cmake ninja pkg-config git; do command -v "$tool"; done; true')"
+report 'there is no build tool' '' "$(inside sh -c 'for tool in node npm cargo rustc cc gcc g++ clang c++ ld as make cmake ninja pkg-config git; do command -v "$tool"; done; true')"
 
 echo "size: $(($(docker image inspect --format '{{.Size}}' "$image") / 1000000)) MB, $(($(docker save "$image" | gzip | wc -c) / 1000000)) MB compressed"
 exit "$failed"

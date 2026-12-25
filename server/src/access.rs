@@ -28,7 +28,8 @@ use crate::problem::Problem;
 
 const ADMIN: &str = "/v1/admin/";
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "snake_case")]
 pub enum Role {
     Admin,
     Listener,

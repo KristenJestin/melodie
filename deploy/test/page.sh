@@ -111,7 +111,10 @@ if [ "$(uname -m)" = x86_64 ]; then
   report 'the same with a real browser' 'back at: /
 the cookie: Strict, HttpOnly True, Secure True
 cookies left: 1
-what that page asks: signed in' \
+that page knows who came: admin@example.com, admin
+after the sign-out: the sign-in
+a return that is refused: This sign-in is no longer valid
+what the policy of the pages refused: nothing' \
     "$("$root/deploy/test/browser.py" "${CHROMEWEBDRIVER:-/usr/bin}/chromedriver" https://music.home.arpa \
       admin@example.com "$work/password" 2>&1)"
 else
