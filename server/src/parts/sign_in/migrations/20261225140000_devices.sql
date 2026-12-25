@@ -24,7 +24,7 @@ alter table sessions
 create view open_devices as
     select id, account, name, kind, created_at, last_used_at from devices
     where revoked_at is null and case
-        when kind = 'web' then true
+        when kind = 'web' then exists (select from sessions where device = devices.id and expires_at > now())
         else coalesce(last_used_at, created_at) > now() - interval '90 days'
     end;
 

@@ -66,7 +66,9 @@ pub async fn enter(
     };
     type Found = (Uuid, Uuid, String, bool, bool, bool, bool);
     let found: Option<Found> = sqlx::query_as(
-        "select devices.id, account, email, issuer = $3, false, false, true
+        "select devices.id, account, email, issuer = $3, revoked_at is not null,
+                kind <> 'web' and coalesce(last_used_at, devices.created_at) <= now() - interval '90 days',
+                coalesce(last_used_at <= now() - interval '1 hour', true)
          from devices join accounts on accounts.id = account
          where key = $1 or devices.id = $2",
     )
@@ -204,8 +206,7 @@ pub async fn register(
         // It is still taken for a minute after its end.
         let first = sqlx::query(
             "insert into tokens_used (token, expires_at)
-             values ($1, to_timestamp($2) + interval '5 minutes')
-             on conflict (token) do update set expires_at = excluded.expires_at",
+             values ($1, to_timestamp($2) + interval '5 minutes') on conflict do nothing",
         )
         .bind(digest(said.as_bytes()))
         .bind(expires_at)
@@ -267,7 +268,7 @@ pub async fn list(State(app): State<App>, account: Account) -> Result<Json<Vec<D
     let rows: Vec<Row> = sqlx::query_as(
         "select id, name, kind, (extract(epoch from created_at) * 1000)::bigint,
                 (extract(epoch from last_used_at) * 1000)::bigint
-         from open_devices where $1::uuid is not null
+         from open_devices where account = $1
          order by coalesce(last_used_at, created_at) desc, id",
     )
     .bind(account.id)
@@ -318,7 +319,7 @@ pub async fn rename(
 ) -> Result<StatusCode, Problem> {
     let renamed = sqlx::query(
         "update devices set name = $3
-         where id = (select id from open_devices where id = $1 and $2::uuid is not null)",
+         where id = (select id from open_devices where id = $1 and account = $2)",
     )
     .bind(id)
     .bind(account.id)
@@ -349,9 +350,9 @@ pub async fn revoke(
     let revoked: i64 = sqlx::query_scalar(
         "with revoked as (
              update devices set revoked_at = now()
-             where id = (select id from open_devices where id = $1 and $2::uuid is not null)
+             where id = (select id from open_devices where id = $1 and account = $2)
              returning id
-         )
+         ), ended as (delete from sessions where device in (select id from revoked))
          select count(*) from revoked",
     )
     .bind(id)

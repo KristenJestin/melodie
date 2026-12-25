@@ -99,7 +99,7 @@ impl SessionStore for Sessions {
 
     /// With its device: a browser that signed out, or signs in again, leaves the list.
     async fn delete(&self, id: &Id) -> Result<()> {
-        sqlx::query("delete from sessions where id = $1")
+        sqlx::query("delete from devices where id = (select device from sessions where id = $1)")
             .bind(key(id))
             .execute(&self.0)
             .await
