@@ -18,3 +18,30 @@ jobs:
         timeout-minutes: 15
       - run: cargo test -p melodie-core --locked
         timeout-minutes: 20
+
+  search-time:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        timeout-minutes: 5
+      - name: Build after, then before
+        timeout-minutes: 30
+        run: |
+          cargo build --release --locked -p melodie-android --example search_time
+          cp target/release/examples/search_time "$RUNNER_TEMP/after"
+          git fetch --depth 1 origin dev
+          git checkout FETCH_HEAD -- Cargo.lock core desktop android/bindings/Cargo.toml
+          cargo build --release --locked -p melodie-android --example search_time
+          cp target/release/examples/search_time "$RUNNER_TEMP/before"
+      - name: Time the searches
+        timeout-minutes: 15
+        run: |
+          cd "$RUNNER_TEMP"
+          ./before write before.db
+          ./after write after.db
+          for round in 1 2 3; do
+            echo "round $round"
+            ./before read before.db
+            ./after read before.db
+            ./after read after.db
+          done
