@@ -9,14 +9,14 @@ use std::io::Write;
 use std::net::SocketAddr;
 use std::os::unix::ffi::OsStrExt;
 use std::panic::Location;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::{Arc, Barrier};
 use std::time::{Duration, Instant};
 
 use common::music::{
-    COMMENTS, Music, ape, ffmpeg, flac, id3, id3_compressed, id3_old, id3_padded, id3v1, made,
-    nested_chapters, opus_with_comments, rights,
+    COMMENTS, Music, ape, endless, failing_reads, ffmpeg, flac, greedy, id3, id3_compressed,
+    id3_old, id3_padded, id3v1, made, nested_chapters, opus_with_comments, retag, rights,
 };
 use common::postgres::Database;
 use common::program::{PROGRAM, Program, answer, get, send};
@@ -41,8 +41,11 @@ const LARGEST_VALUE: i64 = 64 * 1024;
 const SCANS: &str = "select count(*) from apalis.jobs
      where convert_from(job, 'UTF8')::jsonb ->> 'name' = 'scan'";
 /// At least one was asked for, and nothing is left to do.
-const FINISHED: &str = "select coalesce(bool_and(status = 'Done'), false) from apalis.jobs
+const SCANNED: &str = "select coalesce(bool_and(status = 'Done'), false) from apalis.jobs
      where convert_from(job, 'UTF8')::jsonb ->> 'name' = 'scan'";
+/// The same, and the sounds of the new files are hashed.
+const FINISHED: &str = "select coalesce(bool_and(status = 'Done'), false) from apalis.jobs
+     where convert_from(job, 'UTF8')::jsonb ->> 'name' in ('scan', 'hash-audio')";
 
 /// A scan waits for a table that a test holds.
 const ONE_WAITS: &str = "select count(*) = 1 from pg_stat_activity
@@ -55,7 +58,7 @@ const OPEN_ALERTS: &str = "select count(*) from folder_alerts where ended_at is 
 
 /// What holds a scan that listed the folder, and one that read the tags of a batch.
 const HOLD_FILES: &str = "lock table files in access exclusive mode";
-const HOLD_TRACKS: &str = "lock table tracks in access exclusive mode";
+const HOLD_ARTISTS: &str = "lock table artists in access exclusive mode";
 
 /// The server reads the tags with its own program. Here it is the one of the tests, which cannot.
 fn config(variables: impl Fn(&str) -> Option<OsString>, reader: &Path) -> Config {
@@ -76,7 +79,7 @@ struct Running {
 }
 
 impl Running {
-    /// Its first scan is finished: the one that a start asks for.
+    /// Its first scan is finished, the one that a start asks for, and the files are hashed.
     async fn start(music: &Music) -> Running {
         let server = Running::start_on(&Database::empty().await, Some(&music.folder())).await;
         server.finished().await;
@@ -186,6 +189,39 @@ impl Running {
             .unwrap()
     }
 
+    /// As before the job that hashes them has come to them.
+    async fn forget_the_sounds(&self) {
+        sqlx::query("update files set audio_hash = null, hash_method = null")
+            .execute(&self.pool)
+            .await
+            .unwrap();
+    }
+
+    /// The hash of the sound of each file that is there.
+    async fn sounds(&self) -> BTreeMap<String, Value> {
+        let files = self
+            .texts(
+                "select jsonb_build_array(convert_from(path, 'UTF8'), to_jsonb(files) -> 'audio_hash')::text
+                 from files where missing_since is null",
+            )
+            .await;
+        let files = files.iter().map(|file| serde_json::from_str(file).unwrap());
+        files.collect()
+    }
+
+    /// The title and the id of each track that is there.
+    async fn ids(&self) -> Vec<String> {
+        self.texts(
+            "select concat_ws(' ', title, tracks.id) from tracks join files on files.id = tracks.file
+             where missing_since is null order by title, tracks.id",
+        )
+        .await
+    }
+
+    async fn id(&self, path: &str) -> Value {
+        self.track(path).await["id"].clone()
+    }
+
     async fn titles(&self) -> Vec<String> {
         self.texts("select title from tracks order by title").await
     }
@@ -216,11 +252,13 @@ impl Running {
             .collect()
     }
 
-    /// The whole row, a member for each column.
+    /// The whole row, a member for each column. Of the file that is there now, when the path had several.
     async fn track(&self, path: &str) -> Value {
         const TRACK: &str = "select to_jsonb(tracks)::text
-             from tracks join files on files.id = tracks.file where files.path = $1";
+             from tracks join files on files.id = tracks.file where files.path = $1
+             order by missing_since is not null";
         let mut tracks = self.about(path, TRACK).await;
+        tracks.truncate(1);
         assert_eq!(tracks.len(), 1, "the tracks of {path}: {tracks:?}");
         tracks.remove(0)
     }
@@ -356,7 +394,7 @@ fn songs(count: usize) -> Music {
     for number in 0..count {
         let title = format!("Song {number}");
         let tags = [("TITLE", title.as_str()), ("ALBUM", "Songs")];
-        music.flac(song(number), &tags);
+        music.sounding(song(number), number as u32, &tags);
     }
     music
 }
@@ -552,6 +590,8 @@ async fn an_album_moved_behind_a_link_is_missing_at_its_old_place() {
     let music = songs(10);
     music.flac("First/one.flac", &[("TITLE", "Moved")]);
     let server = Running::start(&music).await;
+    // Nothing to recognise them by.
+    server.forget_the_sounds().await;
     music.rename("First", "Second");
     music.link("First", music.path("Second"));
     server.scan().await;
@@ -560,6 +600,7 @@ async fn an_album_moved_behind_a_link_is_missing_at_its_old_place() {
     assert_eq!(missing["files"][0]["path"], "First/one.flac");
 
     // Most of the files, this time.
+    server.forget_the_sounds().await;
     music.rename("album", "songs");
     music.link("album", music.path("songs"));
     server.scan().await;
@@ -580,7 +621,7 @@ async fn a_disk_that_goes_away_while_the_tags_are_read_marks_nothing_missing() {
     let server = Running::start(&music).await;
     music.hide(&song(3));
     music.flac("album/added.flac", &[("TITLE", "Added")]);
-    let held = server.held_scan(HOLD_TRACKS).await;
+    let held = server.held_scan(HOLD_ARTISTS).await;
     music.unmount();
     held.rollback().await.unwrap();
     server.finished().await;
@@ -1114,13 +1155,16 @@ async fn a_scan_of_40_000_files_with_nothing_changed_takes_less_than_30_s() {
 
     let started = Instant::now();
     let server = Running::start_on(&Database::empty().await, Some(&music.folder())).await;
-    wait(&server.pool, FINISHED, Duration::from_secs(10 * 60)).await;
+    wait(&server.pool, SCANNED, Duration::from_secs(10 * 60)).await;
     let first = started.elapsed();
     let files = (FOLDERS * IN_EACH) as i64;
     assert_eq!(server.count(TRACKS).await, files);
 
+    // The sounds are hashed meanwhile, which takes far longer.
     let started = Instant::now();
-    server.scan().await;
+    let ask = request(server.address, Some("admin"), SCAN, None);
+    is(&ask.await, 204);
+    server.wait(SCANNED).await;
     let second = started.elapsed();
     let processors = std::thread::available_parallelism().unwrap();
     say(&format!(
@@ -1582,6 +1626,827 @@ async fn probable_duplicates_are_listed() {
     server.stop().await;
 }
 
+const ONE: &str = "00000000-0000-4000-8000-000000000001";
+const TWO: &str = "00000000-0000-4000-8000-000000000002";
+const THREE: &str = "00000000-0000-4000-8000-000000000003";
+
+/// A title, and the MusicBrainz ids of a recording and of its place on a release.
+fn identified<'a>(title: &'a str, recording: &'a str, place: &'a str) -> [(&'a str, &'a str); 3] {
+    [
+        ("TITLE", title),
+        ("MUSICBRAINZ_TRACKID", recording),
+        ("MUSICBRAINZ_RELEASETRACKID", place),
+    ]
+}
+
+/// #226, "How to verify", 1.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_renamed_file_keeps_its_id() {
+    let music = songs(10);
+    let server = Running::start(&music).await;
+    let before = server.ids().await;
+    music.rename(&song(3), "album/renamed.flac");
+    server.scan().await;
+    assert_eq!(server.ids().await, before);
+    assert_eq!(server.track("album/renamed.flac").await["title"], "Song 3");
+    assert_eq!(server.count(TRACKS).await, 10);
+    assert_eq!(server.count(MISSING).await, 0);
+    server.stop().await;
+}
+
+/// #226, "How to verify", 1: to another folder and with other tags, at once.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_moved_file_keeps_its_id_even_retagged() {
+    let music = songs(10);
+    let server = Running::start(&music).await;
+    let id = server.id(&song(3)).await;
+    music.hide(&song(3));
+    music.sounding("other/place.flac", 3, &[("TITLE", "Another title")]);
+    server.scan().await;
+    let track = server.track("other/place.flac").await;
+    assert_eq!(track["id"], id);
+    assert_eq!(track["title"], "Another title");
+    assert_eq!(server.count(TRACKS).await, 10);
+    assert_eq!(server.count(MISSING).await, 0);
+    server.stop().await;
+}
+
+/// #226, "How to verify", 1: a better copy of the same place on the same release is not the same sound.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_moved_file_is_known_by_its_release_track_before_its_sound() {
+    let music = songs(10);
+    music.sounding("a/one.flac", 100, &identified("One", ONE, ONE));
+    music.sounding("a/two.flac", 200, &identified("Two", TWO, TWO));
+    let server = Running::start(&music).await;
+    let (one, two) = (server.id("a/one.flac").await, server.id("a/two.flac").await);
+    music.hide("a/one.flac");
+    music.hide("a/two.flac");
+    // It has the sound of the other.
+    music.sounding("b/one.flac", 200, &identified("One", ONE, ONE));
+    music.sounding("b/two.flac", 300, &identified("Two", TWO, TWO));
+    server.scan().await;
+    assert_eq!(server.id("b/one.flac").await, one);
+    assert_eq!(server.id("b/two.flac").await, two);
+    assert_eq!(server.count(TRACKS).await, 12);
+    server.stop().await;
+}
+
+/// #226, "How to verify", 1: one of the two is enough, the sound or an id.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_retagged_file_keeps_its_id() {
+    let music = songs(3);
+    music.sounding("one.flac", 100, &identified("One", ONE, ONE));
+    let server = Running::start(&music).await;
+    let id = server.id("one.flac").await;
+    for (sound, tags) in [
+        (100, identified("Of another release", TWO, TWO)),
+        (200, identified("Of another sound", THREE, TWO)),
+    ] {
+        music.sounding("one.flac", sound, &tags);
+        server.scan().await;
+        let track = server.track("one.flac").await;
+        assert_eq!(track["id"], id);
+        assert_eq!(track["title"], tags[0].1);
+    }
+    assert_eq!(server.count(TRACKS).await, 4);
+    server.stop().await;
+}
+
+/// #226, "How to verify", 1: other ids and another sound under the same name, then the first file again.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_replaced_file_is_another_track() {
+    let music = songs(10);
+    music.sounding("one.flac", 100, &identified("One", ONE, ONE));
+    let server = Running::start(&music).await;
+    let id = server.id("one.flac").await;
+
+    music.sounding("one.flac", 200, &identified("Two", TWO, TWO));
+    server.scan().await;
+    let track = server.track("one.flac").await;
+    assert_eq!(track["title"], "Two");
+    assert_ne!(track["id"], id);
+    let missing = server.problems().await["missing"].clone();
+    assert_eq!(missing["total"], 1);
+    assert_eq!(missing["files"][0]["track"], id);
+    // Neither moves with the scans.
+    let before = server.library().await;
+    server.scan().await;
+    assert!(server.library().await == before, "the library changed");
+
+    music.sounding("one.flac", 100, &identified("One", ONE, ONE));
+    server.scan().await;
+    assert_eq!(server.id("one.flac").await, id);
+    let missing = server.problems().await["missing"].clone();
+    assert_eq!(missing["total"], 1);
+    assert_eq!(missing["files"][0]["track"], track["id"]);
+    assert_eq!(server.count(TRACKS).await, 12);
+    server.stop().await;
+}
+
+/// #226: another sound under the same name, and ids missing before, after, or both.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_replaced_file_without_ids_to_compare_is_the_same_track() {
+    let music = Music::empty();
+    let bare = [("TITLE", "Bare")];
+    let tagged = identified("Tagged", ONE, ONE);
+    type Tags<'a> = &'a [(&'a str, &'a str)];
+    let cases: [(&str, Tags, Tags); 3] = [
+        ("none.flac", &bare, &bare),
+        ("before.flac", &tagged, &bare),
+        ("after.flac", &bare, &tagged),
+    ];
+    for (number, (path, before, _)) in (0..).zip(cases) {
+        music.sounding(path, number, before);
+    }
+    let server = Running::start(&music).await;
+    let mut ids = Vec::new();
+    for (number, (path, _, after)) in (100..).zip(cases) {
+        ids.push((path, server.id(path).await));
+        music.sounding(path, number, after);
+    }
+    let before = server.sounds().await;
+    server.scan().await;
+    let after = server.sounds().await;
+    for (path, id) in ids {
+        assert_eq!(server.id(path).await, id, "{path}");
+        assert_ne!(after[path], before[path], "{path}");
+    }
+    assert_eq!(server.count(TRACKS).await, 3);
+    assert_eq!(server.count(MISSING).await, 0);
+    server.stop().await;
+}
+
+/// #226: without ids either, the sound says that another known file has this name now.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_file_moved_over_another_keeps_its_id_and_the_other_is_missing() {
+    let music = songs(10);
+    let server = Running::start(&music).await;
+    let (moved, covered) = (server.id(&song(3)).await, server.id(&song(4)).await);
+    music.rename(&song(3), &song(4));
+    server.scan().await;
+    assert_eq!(server.id(&song(4)).await, moved);
+    let missing = server.problems().await["missing"].clone();
+    assert_eq!(missing["total"], 1);
+    assert_eq!(missing["files"][0]["track"], covered);
+    assert_eq!(server.count(TRACKS).await, 10);
+    server.stop().await;
+}
+
+/// #226, "How to verify", 1.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_copied_file_is_a_second_track() {
+    let music = songs(10);
+    let server = Running::start(&music).await;
+    let id = server.id(&song(1)).await;
+    music.write("copy.flac", &fs::read(music.path(song(1))).unwrap());
+    server.scan().await;
+    assert_eq!(server.id(&song(1)).await, id);
+    let copy = server.id("copy.flac").await;
+    assert_ne!(copy, id);
+
+    // The copy is there: the first one is only gone.
+    music.hide(&song(1));
+    server.scan().await;
+    assert_eq!(server.id("copy.flac").await, copy);
+    assert_eq!(server.count(MISSING).await, 1);
+    assert_eq!(server.count(TRACKS).await, 11);
+    server.stop().await;
+}
+
+/// #226, "How to verify", 1: a scan has seen that it was gone.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_file_removed_then_back_elsewhere_keeps_its_id() {
+    let music = songs(10);
+    let server = Running::start(&music).await;
+    let before = server.ids().await;
+    music.hide(&song(3));
+    server.scan().await;
+    assert_eq!(server.count(MISSING).await, 1);
+    music.give_back(&song(3));
+    music.rename(&song(3), "back/again.flac");
+    server.scan().await;
+    assert_eq!(server.ids().await, before);
+    assert_eq!(server.count(MISSING).await, 0);
+    assert_eq!(server.count(TRACKS).await, 10);
+    server.stop().await;
+}
+
+/// Files numbered again: each name is known, and holds another song.
+#[tokio::test(flavor = "multi_thread")]
+async fn files_that_exchange_their_names_keep_their_ids() {
+    let music = songs(5);
+    music.sounding("one.flac", 100, &identified("One", ONE, ONE));
+    music.sounding("two.flac", 200, &identified("Two", TWO, TWO));
+    let server = Running::start(&music).await;
+    let before = server.ids().await;
+    for (one, other) in [
+        ("one.flac", "two.flac"),
+        (song(0).as_str(), song(1).as_str()),
+    ] {
+        music.rename(one, "aside");
+        music.rename(other, one);
+        music.rename("aside", other);
+    }
+    server.scan().await;
+    assert_eq!(server.track("one.flac").await["title"], "Two");
+    assert_eq!(server.track(&song(0)).await["title"], "Song 1");
+    assert_eq!(server.ids().await, before);
+    assert_eq!(server.count(TRACKS).await, 7);
+    server.stop().await;
+}
+
+/// #226, "How to verify", 2: also when both move at once.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_recording_on_an_album_and_on_a_compilation_stays_two_tracks() {
+    let music = songs(10);
+    music.sounding("album/one.flac", 100, &identified("On the album", ONE, ONE));
+    music.sounding(
+        "best/one.flac",
+        100,
+        &identified("On the best-of", ONE, TWO),
+    );
+    let server = Running::start(&music).await;
+    let before = server.ids().await;
+    assert_eq!(before.len(), 12);
+    music.rename("album/one.flac", "moved/one.flac");
+    music.rename("best/one.flac", "moved/two.flac");
+    server.scan().await;
+    assert_eq!(server.ids().await, before);
+    assert_eq!(
+        server.track("moved/two.flac").await["title"],
+        "On the best-of"
+    );
+    assert_eq!(server.count(TRACKS).await, 12);
+    server.stop().await;
+}
+
+/// #226, "How to verify", 3.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_renamed_folder_keeps_every_id() {
+    let music = songs(10);
+    for number in 0..60 {
+        let title = format!("Other {number}");
+        let tags = [("TITLE", title.as_str())];
+        music.sounding(format!("other/{number}.flac"), 100 + number, &tags);
+    }
+    let server = Running::start(&music).await;
+    let before = server.ids().await;
+    music.rename("album", "renamed");
+    server.scan().await;
+    assert_eq!(server.ids().await, before);
+    assert_eq!(server.count(MISSING).await, 0);
+    assert_eq!(server.count(TRACKS).await, 70);
+    server.stop().await;
+}
+
+/// #226, "How to verify", 6.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_renamed_folder_of_most_files_opens_no_alert() {
+    let music = songs(50);
+    let server = Running::start(&music).await;
+    let before = server.ids().await;
+    assert_eq!(before.len(), 50);
+    music.rename("album", "renamed");
+    server.scan().await;
+    assert_eq!(server.ids().await, before);
+    assert_eq!(server.count(ALERTS).await, 0);
+    assert_eq!(server.count(MISSING).await, 0);
+    assert_eq!(server.count(TRACKS).await, 50);
+    server.stop().await;
+}
+
+/// #226, "How to verify", 6: 40 files moved, and 21 of the 100 really gone.
+#[tokio::test(flavor = "multi_thread")]
+async fn more_than_a_fifth_really_gone_opens_the_alert_whatever_moved() {
+    let music = songs(100);
+    let server = Running::start(&music).await;
+    let (before, ids) = (server.library().await, server.ids().await);
+    for number in 0..21 {
+        music.hide(&song(number));
+    }
+    for number in 21..61 {
+        music.rename(&song(number), &format!("moved/{number}.flac"));
+    }
+    for _ in 0..2 {
+        server.scan().await;
+        assert!(server.library().await == before, "the library changed");
+    }
+    let folder = server.problems().await["folder"].clone();
+    assert_eq!(folder["state"], "incomplete");
+    assert_eq!(folder["gone"], 21);
+    assert_eq!(folder["known"], 100);
+    assert_eq!(server.count(ALERTS).await, 1);
+
+    is(&server.confirm(21).await, 204);
+    server.finished().await;
+    assert_eq!(server.count(MISSING).await, 21);
+    assert_eq!(server.count(TRACKS).await, 100);
+    for number in 0..21 {
+        music.give_back(&song(number));
+    }
+    server.scan().await;
+    assert_eq!(server.ids().await, ids);
+    server.stop().await;
+}
+
+/// #226, "How to verify", 4.
+#[tokio::test(flavor = "multi_thread")]
+async fn of_two_candidates_none_is_chosen_and_it_is_said() {
+    let music = songs(20);
+    music.sounding("one.flac", 100, &[("TITLE", "Same")]);
+    music.sounding("two.flac", 100, &[("TITLE", "Same")]);
+    let server = Running::start(&music).await;
+    let (one, two) = (server.id("one.flac").await, server.id("two.flac").await);
+    assert_eq!(server.problems().await["undecided"]["total"], 0);
+
+    music.hide("one.flac");
+    music.hide("two.flac");
+    music.sounding("new.flac", 100, &[("TITLE", "Same")]);
+    server.scan().await;
+    let new = server.id("new.flac").await;
+    assert!(new != one && new != two, "one was chosen");
+    let expected = json!({ "total": 1, "files": [{
+        "path": "new.flac",
+        "track": new,
+        "candidates": [{ "path": "one.flac", "track": one }, { "path": "two.flac", "track": two }],
+    }] });
+    assert_eq!(server.problems().await["undecided"], expected);
+    assert_eq!(server.problems().await["missing"]["total"], 2);
+
+    // It stays so, and is over once they are back.
+    server.scan().await;
+    assert_eq!(server.problems().await["undecided"], expected);
+    music.give_back("one.flac");
+    music.give_back("two.flac");
+    server.scan().await;
+    assert_eq!(server.problems().await["undecided"]["total"], 0);
+    assert_eq!(server.id("one.flac").await, one);
+    assert_eq!(server.id("new.flac").await, new);
+    server.stop().await;
+}
+
+/// #226, "How to verify", 4: nor when two files could be the one that is gone.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_file_gone_is_not_given_to_one_of_two() {
+    let music = songs(20);
+    let server = Running::start(&music).await;
+    let id = server.id(&song(3)).await;
+    let content = fs::read(music.path(song(3))).unwrap();
+    music.hide(&song(3));
+    music.write("one.flac", &content);
+    music.write("two.flac", &content);
+    server.scan().await;
+    for path in ["one.flac", "two.flac"] {
+        assert_ne!(server.id(path).await, id);
+    }
+    assert_eq!(server.problems().await["undecided"]["total"], 2);
+    assert_eq!(server.count(TRACKS).await, 22);
+    server.stop().await;
+}
+
+/// #226: without a hash nor an id, nothing says that it is the same.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_file_moved_before_its_hash_is_a_new_track() {
+    let music = songs(10);
+    let server = Running::start(&music).await;
+    server.forget_the_sounds().await;
+    let id = server.id(&song(3)).await;
+    music.rename(&song(3), "moved.flac");
+    server.scan().await;
+    assert_ne!(server.id("moved.flac").await, id);
+    let missing = server.problems().await["missing"].clone();
+    assert_eq!(missing["total"], 1);
+    assert_eq!(missing["files"][0]["track"], id);
+    server.stop().await;
+}
+
+/// #226, "How to verify", 5: in each format.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_retag_does_not_change_the_hash_and_another_sound_does() {
+    const FORMATS: [&str; 9] = [
+        "flac", "mp3", "m4a", "aac", "ogg", "opus", "wav", "aiff", "wv",
+    ];
+    let music = Music::empty();
+    for format in FORMATS {
+        let codec: &[&str] = match format {
+            "ogg" => &["-c:a", "libvorbis"],
+            "opus" => &["-c:a", "libopus"],
+            _ => &[],
+        };
+        let path = |name: &str| music.path(format!("{name}.{format}"));
+        ffmpeg(&path("one"), &[codec, &["-metadata", "title=One"]].concat());
+        retag(
+            &path("one"),
+            &path("same"),
+            &"A much longer title ".repeat(20),
+        );
+        ffmpeg(&path("other"), &[codec, &["-af", "tremolo"]].concat());
+    }
+    let server = Running::start(&music).await;
+    assert_eq!(server.unreadable().await, BTreeMap::new());
+    let sounds = server.sounds().await;
+    assert_eq!(sounds.len(), 3 * FORMATS.len());
+    for format in FORMATS {
+        let sound = |name: &str| &sounds[&format!("{name}.{format}")];
+        assert!(sound("one").is_string(), "{format} is not hashed");
+        assert_eq!(sound("one"), sound("same"), "{format}");
+        assert_ne!(sound("one"), sound("other"), "{format}");
+    }
+    server.stop().await;
+}
+
+/// Their tags are read at once, and their sound cannot be: they are listed, once, and the others are hashed.
+async fn only_the_sound_of_this_file_is_left_out(make: fn(&Path), name: &str, reason: &str) {
+    const PATIENCE: Duration = Duration::from_secs(240);
+    let music = songs(2);
+    make(&music.path(name));
+    music.sounding("z.flac", 100, &[("TITLE", "Last")]);
+    let server = Running::start_on(&Database::empty().await, Some(&music.folder())).await;
+    server.wait(SCANNED).await;
+    assert_eq!(server.count(TRACKS).await, 4);
+    wait(&server.pool, FINISHED, PATIENCE).await;
+    let listed = BTreeMap::from([(name.to_owned(), reason.to_owned())]);
+    assert_eq!(server.unreadable().await, listed);
+    let sounds = server.sounds().await;
+    assert_eq!(sounds[name], Value::Null);
+    for good in [song(0), song(1), "z.flac".to_owned()] {
+        assert!(sounds[&good].is_string(), "{good} is not hashed");
+    }
+    // Not tried again: this would last as long.
+    let before = server.library().await;
+    let started = Instant::now();
+    server.scan().await;
+    assert!(started.elapsed() < Duration::from_secs(20));
+    assert!(server.library().await == before, "the library changed");
+    server.stop().await;
+}
+
+/// #226, "How to verify", 7.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_sound_without_end_does_not_hold_the_hashes() {
+    only_the_sound_of_this_file_is_left_out(endless, "m.wav", "too_large").await;
+}
+
+/// #226, "How to verify", 7.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_sound_that_takes_the_memory_does_not_hold_the_hashes() {
+    only_the_sound_of_this_file_is_left_out(greedy, "m.m4a", "damaged").await;
+}
+
+/// It is not the fault of the files: none is listed, and they are hashed once it runs.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_ffmpeg_that_does_not_run_blames_no_file() {
+    const FAILED: &str = "select exists (
+             select from job_notes where reason like 'The program ffmpeg does not start%')";
+    let music = songs(2);
+    let reader = music.outside("reader");
+    let beside = |more: &str| music.outside(format!("reader.{more}"));
+    let script = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/reader.sh");
+    std::os::unix::fs::symlink(script, &reader).unwrap();
+    std::os::unix::fs::symlink(PROGRAM, beside("real")).unwrap();
+    fs::write(beside("broken"), "").unwrap();
+    let database = Database::empty().await;
+    let server = Running::start_with(&database, Some(&music.folder()), &reader).await;
+    server.wait(FAILED).await;
+    assert_eq!(server.count(TRACKS).await, 2);
+    assert_eq!(server.unreadable().await, BTreeMap::new());
+
+    fs::remove_file(beside("broken")).unwrap();
+    // Instead of a minute later.
+    sqlx::query("update apalis.jobs set run_at = now() where status = 'Failed'")
+        .execute(&server.pool)
+        .await
+        .unwrap();
+    server.finished().await;
+    assert!(server.sounds().await.values().all(Value::is_string));
+    assert_eq!(server.unreadable().await, BTreeMap::new());
+    server.stop().await;
+}
+
+/// The reader of `reader.sh`, which does what a file beside it says.
+fn stand_in(music: &Music) -> PathBuf {
+    let reader = music.outside("reader");
+    let script = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/reader.sh");
+    std::os::unix::fs::symlink(script, &reader).unwrap();
+    std::os::unix::fs::symlink(PROGRAM, music.outside("reader.real")).unwrap();
+    reader
+}
+
+/// A program can change its gains without touching its sound. `ffmpeg` gives them beside the packets.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_gains_and_the_cover_of_a_sound_do_not_change_its_hash() {
+    let music = Music::empty();
+    let gain = |value: &'static str| ("REPLAYGAIN_TRACK_GAIN", value);
+    music.sounding("one.flac", 1, &[("TITLE", "One"), gain("-6.50 dB")]);
+    music.sounding("two.flac", 2, &[("TITLE", "Two"), gain("-6.50 dB")]);
+    music.sounding("again.flac", 1, &[("TITLE", "One"), gain("-3.25 dB")]);
+    // One image by its duration: a limit of images would cut the sound too.
+    let cover: Vec<&str> = "-f lavfi -i color=red:size=64x64:rate=25:duration=0.04 -map 0 -map 1 \
+         -c:v mjpeg -disposition:v attached_pic"
+        .split(' ')
+        .collect();
+    for format in ["flac", "mp3", "m4a"] {
+        ffmpeg(&music.path(format!("bare.{format}")), &[]);
+        ffmpeg(&music.path(format!("cover.{format}")), &cover);
+    }
+    let server = Running::start(&music).await;
+    assert_eq!(server.unreadable().await, BTreeMap::new());
+    let sounds = server.sounds().await;
+    assert!(sounds.values().all(Value::is_string), "{sounds:?}");
+    assert_ne!(sounds["one.flac"], sounds["two.flac"]);
+    assert_eq!(sounds["one.flac"], sounds["again.flac"]);
+    for format in ["flac", "mp3", "m4a"] {
+        let sound = |name: &str| &sounds[&format!("{name}.{format}")];
+        assert_eq!(sound("bare"), sound("cover"), "{format}");
+    }
+    server.stop().await;
+}
+
+/// The server stopped before it read the tags of a new file that it could not decide on.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_file_judged_twice_does_not_stop_the_scans() {
+    let music = songs(20);
+    for (name, sound) in [("one.flac", 100), ("two.flac", 100), ("three.flac", 200)] {
+        music.sounding(name, sound, &[("TITLE", name)]);
+    }
+    let server = Running::start(&music).await;
+    let three = server.id("three.flac").await;
+    for name in ["one.flac", "two.flac", "three.flac"] {
+        music.hide(name);
+    }
+    music.sounding("new.flac", 100, &[("TITLE", "New")]);
+    server.scan().await;
+    assert_eq!(server.problems().await["undecided"]["total"], 1);
+
+    const UNREAD: &str = "with file as (
+             update files set method = 0 where path = 'new.flac' returning id
+         ) delete from tracks where file in (select id from file)";
+    for (sound, undecided) in [(100, 1), (200, 0)] {
+        sqlx::query(UNREAD).execute(&server.pool).await.unwrap();
+        music.sounding("new.flac", sound, &[("TITLE", "Retagged")]);
+        server.scan().await;
+        assert_eq!(server.track("new.flac").await["title"], "Retagged");
+        assert_eq!(server.problems().await["undecided"]["total"], undecided);
+    }
+    assert_eq!(server.id("new.flac").await, three);
+    server.stop().await;
+}
+
+/// Files are taken away, and the others get their names: few paths are gone, and more tracks.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_track_whose_name_is_taken_counts_among_the_files_gone() {
+    let music = songs(100);
+    let server = Running::start(&music).await;
+    let before = server.ids().await;
+    for number in 0..30 {
+        music.hide(&song(number));
+    }
+    for number in 30..100 {
+        music.rename(&song(number), &song(number - 30));
+    }
+    server.scan().await;
+    let folder = server.problems().await["folder"].clone();
+    assert_eq!(folder["state"], "incomplete");
+    assert_eq!(
+        (&folder["gone"], &folder["known"]),
+        (&json!(30), &json!(100))
+    );
+    assert_eq!(server.ids().await, before);
+
+    let finished = server.finished();
+    is(&server.confirm(30).await, 204);
+    finished.await;
+    assert_eq!(server.problems().await["missing"]["total"], 30);
+    let after = server.ids().await;
+    assert_eq!(after.len(), 70);
+    assert!(after.iter().all(|track| before.contains(track)));
+    server.stop().await;
+}
+
+/// Nothing is decided without the sound that would tell, and the others do not wait for it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_file_whose_sound_is_refused_for_a_moment_is_recognised_later() {
+    let music = songs(20);
+    music.sounding("one.flac", 100, &identified("One", ONE, ONE));
+    let reader = stand_in(&music);
+    let database = Database::empty().await;
+    let server = Running::start_with(&database, Some(&music.folder()), &reader).await;
+    server.finished().await;
+    let before = server.ids().await;
+    let one = server.id("one.flac").await;
+
+    fs::write(music.outside("reader.refusing"), "/one\n").unwrap();
+    music.rename(&song(3), "one-moved.flac");
+    music.rename(&song(4), "other.flac");
+    music.sounding("one.flac", 100, &identified("One", TWO, TWO));
+    server.scan().await;
+    let waiting = ["one-moved.flac", "one.flac"].map(|it| (it.to_owned(), "refused".to_owned()));
+    assert_eq!(server.unreadable().await, BTreeMap::from(waiting));
+    assert_eq!(server.track("other.flac").await["title"], "Song 4");
+    assert_eq!(server.count(TRACKS).await, 21);
+    assert_eq!(server.id("one.flac").await, one);
+
+    fs::remove_file(music.outside("reader.refusing")).unwrap();
+    server.scan().await;
+    assert_eq!(server.ids().await, before);
+    assert_eq!(server.count(MISSING).await, 0);
+    assert_eq!(server.unreadable().await, BTreeMap::new());
+    server.stop().await;
+}
+
+/// A scan tries ten of them at most, after those that were never refused.
+#[tokio::test(flavor = "multi_thread")]
+async fn sounds_refused_for_ever_do_not_hold_the_others() {
+    let music = songs(80);
+    let reader = stand_in(&music);
+    let database = Database::empty().await;
+    let server = Running::start_with(&database, Some(&music.folder()), &reader).await;
+    server.finished().await;
+    fs::write(music.outside("reader.refusing"), "refused\n").unwrap();
+    let tried = || fs::read_to_string(music.outside("reader.tried")).unwrap();
+    for number in 0..12 {
+        music.rename(&song(number), &format!("refused/{number}.flac"));
+    }
+    server.scan().await;
+    assert_eq!(server.count(TRACKS).await, 80);
+    assert_eq!(server.unreadable().await.len(), 12);
+    assert_eq!(tried().lines().count(), 10);
+
+    let id = server.id(&song(20)).await;
+    music.rename(&song(20), "good.flac");
+    server.scan().await;
+    assert_eq!(server.id("good.flac").await, id);
+    assert_eq!(server.unreadable().await.len(), 12);
+    assert_eq!(tried().lines().count(), 20);
+    server.stop().await;
+}
+
+/// The file is still there, whatever is known of it today.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_copy_does_not_take_the_id_of_a_file_that_cannot_be_read() {
+    if nothing_is_refused() {
+        return;
+    }
+    let music = songs(10);
+    let server = Running::start(&music).await;
+    let id = server.id(&song(3)).await;
+    music.sounding("copy.flac", 3, &[("TITLE", "Copy")]);
+    music.sounding(song(3), 3, &[("TITLE", "Retagged")]);
+    rights(&music.path(song(3)), 0o000);
+    server.scan().await;
+    // It could be the file itself, moved: it waits to know.
+    assert_eq!(server.id(&song(3)).await, id);
+    assert_eq!(server.count(TRACKS).await, 10);
+
+    rights(&music.path(song(3)), 0o644);
+    server.scan().await;
+    assert_ne!(server.id("copy.flac").await, id);
+    let track = server.track(&song(3)).await;
+    assert_eq!((&track["id"], &track["title"]), (&id, &json!("Retagged")));
+    assert_eq!(server.count(MISSING).await, 0);
+    server.stop().await;
+}
+
+/// Files move, and others that cannot be read yet take their names: by its sound in one, its tags in the other.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_moved_file_waits_for_the_one_that_took_its_name() {
+    if nothing_is_refused() {
+        return;
+    }
+    let music = songs(20);
+    music.sounding("one.flac", 100, &identified("One", ONE, ONE));
+    music.sounding("two.flac", 200, &[("TITLE", "Two")]);
+    let reader = stand_in(&music);
+    let database = Database::empty().await;
+    let server = Running::start_with(&database, Some(&music.folder()), &reader).await;
+    server.finished().await;
+    let (one, two) = (server.id("one.flac").await, server.id("two.flac").await);
+
+    music.rename("one.flac", "one-moved.flac");
+    music.rename("two.flac", "two-moved.flac");
+    music.sounding("one.flac", 300, &identified("Three", THREE, THREE));
+    music.sounding("two.flac", 400, &[("TITLE", "Four")]);
+    fs::write(music.outside("reader.refusing"), "/one.flac\n").unwrap();
+    rights(&music.path("two.flac"), 0o000);
+    server.scan().await;
+    assert_eq!(server.count(TRACKS).await, 22);
+    let names = ["one.flac", "one-moved.flac", "two.flac", "two-moved.flac"];
+    let waiting = names.map(|name| (name.to_owned(), "refused".to_owned()));
+    assert_eq!(server.unreadable().await, BTreeMap::from(waiting));
+    assert_eq!(server.count(MISSING).await, 0);
+
+    fs::remove_file(music.outside("reader.refusing")).unwrap();
+    rights(&music.path("two.flac"), 0o644);
+    server.scan().await;
+    assert_eq!(server.id("one-moved.flac").await, one);
+    assert_eq!(server.id("two-moved.flac").await, two);
+    assert_eq!(server.track("one.flac").await["title"], "Three");
+    assert_eq!(server.track("two.flac").await["title"], "Four");
+    assert_eq!(server.count(TRACKS).await, 24);
+    assert_eq!(server.count(MISSING).await, 0);
+    assert_eq!(server.unreadable().await, BTreeMap::new());
+    server.stop().await;
+}
+
+/// That could last for ever.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_moved_file_does_not_wait_for_a_damaged_one() {
+    let music = songs(20);
+    let server = Running::start(&music).await;
+    let id = server.id(&song(3)).await;
+    music.rename(&song(3), "moved.flac");
+    music.write(song(3), &flac(&[("TITLE", "Cut")])[..COMMENTS + 2]);
+    server.scan().await;
+    assert_ne!(server.id("moved.flac").await, id);
+    let damaged = BTreeMap::from([(song(3), "damaged".to_owned())]);
+    assert_eq!(server.unreadable().await, damaged);
+    server.stop().await;
+}
+
+/// Ten known files changed, and their sounds are refused at each scan: they come after the others.
+#[tokio::test(flavor = "multi_thread")]
+async fn known_files_refused_for_ever_do_not_hold_a_moved_one() {
+    let music = songs(80);
+    let mbid = |number: u32| format!("00000000-0000-4000-8000-{number:012}");
+    let refused = |number: u32| format!("refused/{number}.flac");
+    let write = |number: u32, mbid: String| {
+        let tags = identified("Refused", &mbid, &mbid);
+        music.sounding(refused(number), 100 + number, &tags);
+    };
+    for number in 0..10 {
+        write(number, mbid(100 + number));
+    }
+    let reader = stand_in(&music);
+    let database = Database::empty().await;
+    let server = Running::start_with(&database, Some(&music.folder()), &reader).await;
+    server.finished().await;
+    fs::write(music.outside("reader.refusing"), "refused\n").unwrap();
+    for number in 0..10 {
+        write(number, mbid(200 + number));
+    }
+    server.scan().await;
+    assert_eq!(server.unreadable().await.len(), 10);
+
+    let id = server.id(&song(20)).await;
+    music.rename(&song(20), "good.flac");
+    server.scan().await;
+    let waiting = server.unreadable().await;
+    assert!(!waiting.contains_key("good.flac"), "{waiting:?}");
+    assert_eq!(server.id("good.flac").await, id);
+    assert_eq!(server.count(TRACKS).await, 90);
+    server.stop().await;
+}
+
+/// `ffmpeg` gives the hash of what it has read, unless it is told not to. For some formats, it then says that the
+/// file is damaged.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_disk_that_fails_in_the_middle_of_a_sound_gives_no_hash() {
+    const NAMES: [&str; 3] = ["one.flac", "one.m4a", "one.wav"];
+    let music = Music::empty();
+    for name in NAMES {
+        ffmpeg(&music.path(name), &[]);
+    }
+    let reader = stand_in(&music);
+    failing_reads(&music.outside("reader.failing.so"));
+    fs::write(music.outside("reader.failing"), "").unwrap();
+    let database = Database::empty().await;
+    let server = Running::start_with(&database, Some(&music.folder()), &reader).await;
+    server.finished().await;
+    assert!(server.sounds().await.values().all(Value::is_null));
+    let refused = NAMES.map(|name| (name.to_owned(), "refused".to_owned()));
+    assert_eq!(server.unreadable().await, BTreeMap::from(refused));
+
+    fs::remove_file(music.outside("reader.failing")).unwrap();
+    server.scan().await;
+    assert!(server.sounds().await.values().all(Value::is_string));
+    assert_eq!(server.unreadable().await, BTreeMap::new());
+    server.stop().await;
+}
+
+/// It changed while it could not be read, then moved: the hash known is the one of what it was before.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_hash_does_not_stay_on_a_file_that_changed_unread() {
+    if nothing_is_refused() {
+        return;
+    }
+    let music = songs(10);
+    music.sounding("one.flac", 100, &identified("One", ONE, ONE));
+    music.sounding("twin.flac", 200, &[("TITLE", "Twin")]);
+    let server = Running::start(&music).await;
+    let id = server.id("one.flac").await;
+    music.sounding("one.flac", 200, &identified("One", ONE, ONE));
+    rights(&music.path("one.flac"), 0o000);
+    server.scan().await;
+
+    rights(&music.path("one.flac"), 0o644);
+    music.rename("one.flac", "moved.flac");
+    server.scan().await;
+    assert_eq!(server.id("moved.flac").await, id);
+    let sounds = server.sounds().await;
+    assert_eq!(sounds["moved.flac"], sounds["twin.flac"]);
+    server.stop().await;
+}
+
 /// Not a test: the server as a process that a test can kill.
 #[test]
 #[ignore = "started by other tests"]
@@ -1620,12 +2485,70 @@ async fn a_scan_killed_in_the_middle_finishes_after_the_restart() {
 
     let mut second = start();
     let address = second.address();
-    wait(&pool, FINISHED, Duration::from_secs(180)).await;
+    wait(&pool, SCANNED, Duration::from_secs(180)).await;
     assert_eq!(count(&pool, TRACKS).await, FILES as i64);
     let files = "select count(distinct file) from tracks";
     assert_eq!(count(&pool, files).await, FILES as i64);
     assert_eq!(count(&pool, MISSING).await, 0);
     assert_eq!(problems(address).await["unreadable"]["total"], 0);
+}
+
+/// Killed while it recognises the files, then again while it reads them.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_scan_killed_while_files_move_loses_no_id() {
+    const FILES: usize = 300;
+    let music = songs(FILES);
+    let database = Database::empty().await;
+    let server = Running::start_on(&database, Some(&music.folder())).await;
+    wait(&server.pool, FINISHED, Duration::from_secs(180)).await;
+    let before = server.ids().await;
+    assert_eq!(before.len(), FILES);
+    server.stop().await;
+
+    music.rename("album", "renamed");
+    let folder = music.folder();
+    let pool = PgPool::connect_with(database.options()).await.unwrap();
+    let start = || {
+        let mut program = Command::new(std::env::current_exe().unwrap());
+        program.args(["--ignored", "--exact", "process_with_the_scan"]);
+        program.arg("--nocapture");
+        let variables = [("MELODIE_MUSIC", folder.to_str().unwrap())];
+        Program::start_as(program, &database, &variables)
+    };
+    let mut first = start();
+    first.address();
+    wait(&pool, "select count(*) > 0 from arrivals", PATIENCE).await;
+    drop(first);
+    let moved = "select count(*) from files where convert_from(path, 'UTF8') like 'renamed/%'";
+    assert_eq!(
+        count(&pool, moved).await,
+        0,
+        "it was finished before the kill"
+    );
+
+    let mut second = start();
+    second.address();
+    let moving = "select count(*) > 0 from files where convert_from(path, 'UTF8') like 'renamed/%'";
+    wait(&pool, moving, Duration::from_secs(120)).await;
+    drop(second);
+    assert_eq!(
+        count(&pool, moved).await,
+        FILES as i64,
+        "some moved without the others"
+    );
+
+    let mut third = start();
+    let address = third.address();
+    wait(&pool, SCANNED, Duration::from_secs(180)).await;
+    let ids =
+        "select concat_ws(' ', title, tracks.id) from tracks join files on files.id = tracks.file
+         where missing_since is null order by title, tracks.id";
+    let after: Vec<String> = sqlx::query_scalar(ids).fetch_all(&pool).await.unwrap();
+    assert_eq!(after, before);
+    assert_eq!(count(&pool, TRACKS).await, FILES as i64);
+    assert_eq!(count(&pool, MISSING).await, 0);
+    assert_eq!(count(&pool, ALERTS).await, 0);
+    assert_eq!(problems(address).await["undecided"]["total"], 0);
 }
 
 #[tokio::test(flavor = "multi_thread")]

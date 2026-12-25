@@ -190,11 +190,15 @@ behind it.
 - **A track keeps its id when its file is renamed, moved or retagged.** Otherwise a retag would empty
   the playlists.
   - Same path: same track, unless both the audio hash and the MusicBrainz ids differ, which makes it
-    another track.
-  - New path: if a known file has just disappeared and has the same MusicBrainz release-track id,
-    else the same audio hash, it is that track, moved. If the known file is still there, it is a
-    second copy, so a second track.
+    another track: the first one is then missing.
+  - New path: if a known file is gone, now or since an earlier scan, and has the same MusicBrainz
+    release-track id, else the same audio hash, it is that track, moved. If the known file is still
+    there, it is a second copy, so a second track.
   - The recording id alone is not enough: the same recording is on the album and on the best-of.
+  - Two files gone that it could be, or two new files that could be the one gone: none is chosen. It
+    is a new track, and it is listed in the problems.
+  - A file moved before its hash was computed, and without a MusicBrainz id, cannot be recognised: it
+    is a new track, and the old one is missing.
 - **A missing file deletes nothing.** The track is marked missing, keeps its plays, likes and place in
   playlists, and comes back with its file. Only a person removes it for good.
 - **A scan that finds the folder absent or empty, or more than 20 % of the files gone, changes
@@ -208,7 +212,7 @@ behind it.
   listen (table `scrobbles`, since December 2025): they become plays; older ones are only a count. What it cannot
   match is listed, never dropped in silence.
 - Lyrics are read from the file or from a `.lrc` beside it. Tags are read with `lofty`. The audio hash is the one of
-  the packets, without the tags (`ffmpeg -c copy -f streamhash`).
+  the packets, without the tags (`ffmpeg -c copy -f hash`).
 
 Navidrome may keep running beside it on the same folder, for other applications. The two do not
 talk: a like or a playlist edit made in one does not reach the other.
@@ -234,7 +238,35 @@ talk: a like or a playlist edit made in one does not reach the other.
 - **People are credited one by one, without guessing**: the values of `ARTISTS` if the file has them, else each value of
   `ARTIST`, cut at `;` alone. `/`, `&` and `feat.` are also in names. Their MusicBrainz ids are used when there are as many
   as names.
-- **The 20 %** is of the files known and not already missing. When they are gone, the folder is `incomplete`; it can also
+- **The files are recognised all at once**, before anything is written: the tags of the new and changed files are read
+  first, and their sound when it is needed. Two files that exchanged their names keep their ids. What was read is kept, so
+  that a scan that is cut does not read it again. While a file is gone, a new one is therefore seen once they are all read.
+- **MusicBrainz ids that are absent, on one side or on both, do not differ**: a known path is strong evidence, and a file is
+  more often replaced by a better copy than by another song. The limit: an unrelated song written over the same name, without
+  ids, inherits the likes and plays. Ids that have one in common, recording or release track, do not differ either.
+- **At a known path, ids that differ make another track when the sounds cannot be compared**: the file changed before its
+  hash was computed, or its sound cannot be hashed. A file whose ids are corrected then becomes a new track.
+- **A sound refused for the moment decides nothing.** When it would tell which track a new or changed file is, the file waits
+  for the next scan, listed as `refused`; the others do not wait for it. After 10 sounds refused, a scan
+  tries no other: the files that need theirs wait too. The next one begins with those that were not waiting.
+- **A file still at its path is never found elsewhere**, even when it changed and cannot be read this time. While it is
+  refused for the moment, a file that has the id or the sound of its track waits too, listed as `refused`: it may be the one
+  that was there, moved. When it is `damaged` or `too_large`, that wait would have no end: the other file is a new track, and
+  stays one.
+- **One exception at a known path**: without ids to compare, when the new sound is the one of exactly one known file that is
+  gone or whose path has another sound, it is that track, moved. The track that was at this path is then missing, unless it
+  is recognised elsewhere.
+- **The audio hash** is computed by the scan for a changed file, and for a new one that its id does not tell; else by a
+  `heavy` job after the scan. `ffmpeg` takes the packets as they are, in a process of its own: 1 GB of memory, 60 s of
+  computing for a file, and nothing else to read than this file. One that takes longer is `too_large`; one that takes more
+  memory or has no sound is `damaged`, as `ffmpeg` does not say which. Its track is there all the same.
+- **The limits of the hash**: a file that is cut is `damaged` or has the hash of what is left, depending on its format. A few
+  bytes too many after the sound can make it `damaged`, without a hash: a WavPack with an ID3v1 tag, some `.aac`. A tag at the
+  end of a FLAC, which this format does not have, changes its hash.
+- **A disk that fails gives no hash**, and the file is `refused`. As `ffmpeg` can take that for a damaged file, one that it
+  says damaged is read again to its end. An error that is over by then is missed: the file is `damaged` until it changes.
+- **The 20 %** is of the files known and not already missing. A file recognised at another path is not gone. One whose path
+  has another file, and that is recognised nowhere, is. When they are gone, the folder is `incomplete`; it can also
   be `absent` or `empty`. The scans then change nothing at all, new files included, until it is over or an `admin` confirms
   the number of files gone. If more are gone by then, it has to be confirmed again.
 - **A disk that fails is not music that is gone.** When the folder gives nothing that can be read, or goes away during the
@@ -687,7 +719,7 @@ win over the address without a word.
 
 ### Tables
 
-`server` (one row: `history`), `melodie_migrations`; the schema `apalis` (the queue, with its own migrations), `job_notes`; `accounts`, `sign_ins`, `sign_ins_begun`, `devices`, `sessions`; `files`, `tracks`, `albums`, `artists`, `credits`, `raw_tags`, `left_out`, `folder_alerts`, `scan` (one row), `covers`;
+`server` (one row: `history`), `melodie_migrations`; the schema `apalis` (the queue, with its own migrations), `job_notes`; `accounts`, `sign_ins`, `sign_ins_begun`, `devices`, `sessions`; `files`, `tracks`, `albums`, `artists`, `credits`, `raw_tags`, `left_out`, `arrivals`, `undecided`, `folder_alerts`, `scan` (one row), `covers`;
 `waveforms`, `genres`, `genre_parents`, `genre_forms`; `mixes`, `mix_rows`, `neighbours`;
 `playlists`, `playlist_rows`, `likes`, `ratings`, `plays`, `images`; `operations`, `changes`; `settings`, `log`, `audit`, `backups`. Each personal
 table carries the account from the first day, even with a single one.

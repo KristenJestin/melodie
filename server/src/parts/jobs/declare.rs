@@ -197,6 +197,33 @@ impl Kind {
             })?;
         Ok(id)
     }
+
+    /// The same, unless one of this kind waits or runs. Says whether it did.
+    pub(super) async fn push_alone(
+        &self,
+        connection: &mut PgConnection,
+        job: Value,
+    ) -> Result<bool, sqlx::Error> {
+        // Two may ask at the same instant: the second waits here for the end of the first one's transaction, and
+        // then sees its job.
+        sqlx::query("select pg_advisory_xact_lock(hashtext('melodie job ' || $1))")
+            .bind(self.name)
+            .execute(&mut *connection)
+            .await?;
+        let present: bool = sqlx::query_scalar(
+            "select exists (
+                 select from apalis.jobs
+                 where status not in ('Done', 'Killed') and convert_from(job, 'UTF8')::jsonb ->> 'name' = $1
+             )",
+        )
+        .bind(self.name)
+        .fetch_one(&mut *connection)
+        .await?;
+        if !present {
+            self.push(connection, job).await?;
+        }
+        Ok(!present)
+    }
 }
 
 /// `Job`, for a job whose type is known only once it is read.
@@ -228,6 +255,15 @@ pub(super) struct Kept {
 pub async fn push<J: Job>(connection: &mut PgConnection, job: &J) -> Result<Uuid, sqlx::Error> {
     let job = serde_json::to_value(job).map_err(|error| sqlx::Error::Encode(Box::new(error)))?;
     Kind::of::<J>().push(connection, job).await
+}
+
+/// The same, unless one of this name already waits or runs.
+pub async fn push_alone<J: Job>(
+    connection: &mut PgConnection,
+    job: &J,
+) -> Result<bool, sqlx::Error> {
+    let job = serde_json::to_value(job).map_err(|error| sqlx::Error::Encode(Box::new(error)))?;
+    Kind::of::<J>().push_alone(connection, job).await
 }
 
 /// Whether this job still waits or runs. One that waits for its next try has it now.
