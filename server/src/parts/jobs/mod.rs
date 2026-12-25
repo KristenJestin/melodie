@@ -24,7 +24,7 @@ use super::{App, Part};
 use crate::database::migration;
 use crate::problem::Problem;
 
-pub use declare::{Batch, Failure, Job, Kind, Queue, hurry, push};
+pub use declare::{Batch, Failure, Job, Kind, Queue, hurry, push, push_alone};
 pub(crate) use runner::Runner;
 
 const DAY: Duration = Duration::from_secs(24 * 60 * 60);

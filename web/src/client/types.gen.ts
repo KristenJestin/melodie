@@ -16,19 +16,11 @@ export type Confirmed = {
     gone: number;
 };
 
-export type Duplicate = {
-    /**
-     * From the music folder.
-     */
-    path: string;
-    track: string;
-};
-
 export type Duplicates = {
     /**
      * Files that are probably the same track. 500 groups at most, of 100 files at most.
      */
-    groups: Array<Array<Duplicate>>;
+    groups: Array<Array<TrackFile>>;
     total: number;
 };
 
@@ -141,6 +133,7 @@ export type Problems = {
     duplicates: Duplicates;
     folder?: Folder | null;
     missing: Missing;
+    undecided: Undecided;
     unreadable: Unreadable;
 };
 
@@ -157,6 +150,40 @@ export type SignedIn = {
      */
     email: string;
     role: Role;
+};
+
+export type TrackFile = {
+    /**
+     * From the music folder.
+     */
+    path: string;
+    track: string;
+};
+
+/**
+ * The new files that could be one of those that are gone, when nothing says which. Each is a new track.
+ */
+export type Undecided = {
+    /**
+     * 500 at most.
+     */
+    files: Array<UndecidedFile>;
+    total: number;
+};
+
+export type UndecidedFile = {
+    /**
+     * Those that it could be and that are still missing, 10 at most.
+     */
+    candidates: Array<TrackFile>;
+    /**
+     * From the music folder.
+     */
+    path: string;
+    /**
+     * Null while it cannot be read.
+     */
+    track?: string | null;
 };
 
 export type Unreadable = {

@@ -204,13 +204,16 @@ async fn save_files(
         })
         .collect();
     let rows = sqlx::query(
-        "insert into files (id, path, size, modified, lyrics_size, lyrics_modified, method, problem)
-         select id, path, size, modified, lyrics_size, lyrics_modified, method, problem
+        "insert into files (id, path, size, modified, lyrics_size, lyrics_modified, method, problem, identified)
+         select id, path, size, modified, lyrics_size, lyrics_modified, method, problem, problem is null
          from jsonb_to_recordset($1::jsonb) as new (
              id uuid, path bytea, size bigint, modified bigint, lyrics_size bigint, lyrics_modified bigint,
              method integer, problem text
          )
-         on conflict (sha256(path)) do update set
+         on conflict (sha256(path)) where not replaced do update set
+             -- One that changed and could not be read may be another one: to be seen once it can.
+             identified = excluded.identified or files.identified
+                 and (files.size, files.modified) = (excluded.size, excluded.modified),
              size = excluded.size, modified = excluded.modified, lyrics_size = excluded.lyrics_size,
              lyrics_modified = excluded.lyrics_modified, method = excluded.method, problem = excluded.problem,
              missing_since = null
@@ -360,11 +363,11 @@ fn by_key(rows: Vec<sqlx::postgres::PgRow>) -> Result<HashMap<String, Uuid>, sql
         .collect()
 }
 
-fn json(rows: &impl Serialize) -> Result<String, sqlx::Error> {
+pub fn json(rows: &impl Serialize) -> Result<String, sqlx::Error> {
     serde_json::to_string(rows).map_err(|error| sqlx::Error::Encode(Box::new(error)))
 }
 
-fn hex(path: &Path) -> String {
+pub fn hex(path: &Path) -> String {
     hexadecimal(path.as_os_str().as_bytes())
 }
 
