@@ -37,6 +37,8 @@ pub struct Config {
     pub telemetry: Telemetry,
     /// `None`: nobody signs in.
     pub login: Option<Login>,
+    /// The music folder. `None`: there is nothing to scan.
+    pub music: Option<PathBuf>,
 }
 
 /// Who signs in, and where. No `Debug`: it holds the addresses of people.
@@ -91,6 +93,7 @@ impl Config {
         // The name every OpenTelemetry program knows.
         let collector = variables.optional("OTEL_EXPORTER_OTLP_ENDPOINT", collector);
         let login = variables.login();
+        let music = variables.optional("MELODIE_MUSIC", absolute);
 
         match address {
             Some(address) if variables.wrong.is_empty() => Ok(Config {
@@ -102,6 +105,7 @@ impl Config {
                     collector,
                 },
                 login,
+                music,
             }),
             _ => Err(variables.wrong),
         }
@@ -245,6 +249,16 @@ fn folder(value: &str) -> Result<PathBuf, &'static str> {
     match std::fs::read_dir(value) {
         Ok(_) => Ok(value.into()),
         Err(_) => Err("does not name a folder the server can read"),
+    }
+}
+
+/// It may not be there: a disk that is not mounted is said by the scan, and does not stop the server.
+fn absolute(value: &str) -> Result<PathBuf, &'static str> {
+    let folder = PathBuf::from(value);
+    if folder.is_absolute() {
+        Ok(folder)
+    } else {
+        Err("is not the whole path of a folder, like /music")
     }
 }
 

@@ -1,7 +1,7 @@
 # Installing the server
 
-From nothing to a first sign-in, on a private network. The server has no page of its own yet and does not read
-the music yet: this page grows with it.
+From nothing to a first sign-in, on a private network. The server reads the music, and has no page of its own to show
+it yet: this page grows with it.
 
 **It is made for a private network**, at home or behind a VPN. Do not open its ports to the Internet.
 
@@ -142,6 +142,10 @@ In a browser, open `https://music.home.arpa/v1/sign-in`. The page of the login p
 password, then sends the browser back to Mélodie, signed in. There is no page at `/` yet, and the browser says that
 nothing is there; `https://music.home.arpa/v1/admin/jobs`, which only the `admin` can read, shows the jobs under way:
 most often none, `[]`.
+
+The server scans the music folder at its start, then every hour. `https://music.home.arpa/v1/admin/problems` shows what it
+could not read, and says in `folder` when the music folder is absent, empty, or lost more than 20 % of its files: nothing
+is changed until it is back. Most often, the disk is not mounted.
 
 To let somebody else in, make their account at the login provider (`https://login.home.arpa/auth/v1/admin`), add their
 address to `ACCOUNTS`, after the first one, then `docker compose up -d --wait`. To cut somebody, take their address out and

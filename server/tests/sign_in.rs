@@ -723,6 +723,7 @@ async fn sign_ins_and_refusals_are_forgotten_after_90_days() {
             .unwrap(),
         history: Uuid::nil(),
         login: None,
+        music: None,
     };
     let mut job = Forget::default();
     let mut batches = 0;

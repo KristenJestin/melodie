@@ -55,6 +55,7 @@ pub fn server(part: Part, sign_in: Arc<dyn SignIn>) -> Router {
             .connect_lazy_with(PgConnectOptions::new_without_pgpass().socket("/nowhere")),
         history: Uuid::nil(),
         login: None,
+        music: None,
     };
     let mut parts = parts::all();
     parts.push(part);

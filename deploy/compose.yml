@@ -20,6 +20,7 @@ services:
       MELODIE_LOGIN_ISSUER: https://${LOGIN_HOST:?set it in .env}/auth/v1/
       MELODIE_LOGIN_AUTHORITIES: /authorities
       MELODIE_ACCOUNTS: ${ACCOUNTS:?set it in .env}
+      MELODIE_MUSIC: /music
     secrets: [database-password]
     volumes:
       - type: bind

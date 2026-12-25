@@ -48,6 +48,8 @@ replace MELODIE_VERSION=beta "MELODIE_VERSION=$1"
 sudo mkdir -p /srv/music
 sudo chmod 777 /srv/music
 echo invented > /srv/music/track.flac
+docker run --rm --volume /srv/music:/new --entrypoint ffmpeg "ghcr.io/kristenjestin/melodie-server:$1" \
+  -v error -f lavfi -i sine=duration=1 -metadata title=Invented /new/sound.flac
 
 # Some runners of GitHub have a program of their own on 127.0.0.2:443 (`egress-outbound-proxy`), which is not
 # ours to stop. Docker takes the ports of the page on every address, that one too: here it takes them on
@@ -88,6 +90,18 @@ report 'every service that stays has a health check, and is healthy' 'database p
 report 'the music is read' invented "$(docker compose exec -T server cat /music/track.flac)"
 report 'the music cannot be written' refused \
   "$(docker compose exec -T server touch /music/new && echo written || echo refused)"
+
+# The scan of the start: one file of music, and one that only has the name of it.
+scanned() {
+  docker compose exec -T database psql -U melodie -tAc \
+    "select coalesce(tracks.title, files.problem) from files left join tracks on tracks.file = files.id order by path" |
+    paste -sd ' '
+}
+for _ in $(seq 30); do
+  if [ "$(scanned)" != '' ]; then break; fi
+  sleep 1
+done
+report 'the music, mounted read only, is scanned' 'Invented damaged' "$(scanned)"
 
 # The step 8, in the place of the browser and of who types the password.
 sed -n 's/^password_plain = "\(.*\)"$/\1/p' secrets/rauthy.toml > "$work/password"

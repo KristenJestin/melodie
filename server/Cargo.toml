@@ -17,6 +17,9 @@ base64 = "0.22"
 http-body-util = "0.1"
 # With aws-lc-rs, as rustls: its other choice brings the crate `rsa`, which has a known flaw and no fix.
 jsonwebtoken = { version = "12", default-features = false, features = ["aws_lc_rs"] }
+libc = "0.2"
+# Without its default feature, which inflates the compressed tags of ID3: a small file could fill the memory.
+lofty = { version = "0.26", default-features = false }
 opentelemetry = { version = "0.33", default-features = false, features = ["trace"] }
 opentelemetry-otlp = { version = "0.33", default-features = false, features = ["http-proto", "internal-logs", "reqwest-blocking-client", "trace"] }
 opentelemetry_sdk = { version = "0.33", default-features = false, features = ["trace"] }
@@ -41,7 +44,6 @@ utoipa-axum = "0.3"
 uuid = { version = "1", features = ["serde", "v7"] }
 
 [dev-dependencies]
-libc = "0.2"
 rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs", "pem"] }
 tempfile = "3"
 tokio-rustls = { version = "0.26", default-features = false, features = ["aws_lc_rs"] }

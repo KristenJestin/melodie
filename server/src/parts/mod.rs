@@ -6,6 +6,7 @@ pub mod library;
 pub mod sign_in;
 pub mod status;
 
+use std::path::Path;
 use std::sync::Arc;
 
 use sqlx::PgPool;
@@ -21,6 +22,8 @@ pub struct App {
     pub history: Uuid,
     /// `None` while no login provider is configured: nobody signs in.
     pub login: Option<Arc<sign_in::Provider>>,
+    /// The music folder. `None` while none is configured: there is nothing to scan.
+    pub music: Option<Arc<Path>>,
 }
 
 #[derive(Default)]
