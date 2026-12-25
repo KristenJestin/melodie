@@ -17,6 +17,8 @@ pub const COOKIE: &str = "__Host-melodie";
 /// What a session that begins holds: whose it is, and the name of the browser. They make its device.
 pub const ACCOUNT: &str = "account";
 pub const BROWSER: &str = "browser";
+/// The device this browser was until now, if there is one: it ends when the new one begins.
+pub const REPLACES: &str = "replaces";
 /// The one thing it holds from then on.
 pub const DEVICE: &str = "device";
 /// From the sign-in, whatever is done since: the session is only written then.
@@ -52,7 +54,7 @@ impl SessionStore for Sessions {
         sqlx::query(
             "with device as (
                  insert into devices (id, account, name, kind) values ($1, $2, $3, 'web') returning id
-             )
+             ), replaced as (delete from devices where id = $6)
              insert into sessions (id, device, expires_at) select $4, id, to_timestamp($5) from device",
         )
         .bind(Uuid::now_v7())
@@ -60,6 +62,7 @@ impl SessionStore for Sessions {
         .bind(held::<String>(record, BROWSER)?)
         .bind(key(&record.id))
         .bind(record.expiry_date.unix_timestamp() as f64)
+        .bind(held::<Option<Uuid>>(record, REPLACES)?)
         .execute(&self.0)
         .await
         .map_err(backend)?;

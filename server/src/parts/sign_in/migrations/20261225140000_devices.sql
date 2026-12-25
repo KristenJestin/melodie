@@ -20,6 +20,9 @@ alter table sessions
     drop column account,
     add column device uuid not null unique references devices on delete cascade;
 
+-- The device of the browser that began this sign-in, when it had a session: it ends if the sign-in succeeds.
+alter table sign_ins_begun add column replaces uuid;
+
 -- Those that can still get in, as far as they are concerned.
 create view open_devices as
     select id, account, name, kind, created_at, last_used_at from devices

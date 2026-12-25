@@ -254,20 +254,25 @@ async fn from_session(
         (status = 503, description = "The login provider does not answer", body = Problem, content_type = "application/problem+json"),
     )
 )]
-async fn begin(State(app): State<App>) -> Result<Response, Problem> {
+async fn begin(State(app): State<App>, session: Session) -> Result<Response, Problem> {
     let provider = app.login.as_ref().ok_or(Problem::NOT_FOUND)?;
     let known = provider.known(None).await.map_err(|error| match error {
         Error::Database(error) => unavailable(error),
         _ => Problem::UNAVAILABLE,
     })?;
+    // Noted now: the browser does not send its strict cookie when it comes back from another site.
+    let replaces: Option<Uuid> = session.get(sessions::DEVICE).await.map_err(unavailable)?;
     let (state, nonce, verifier) = (random(), random(), random());
-    sqlx::query("insert into sign_ins_begun (state, nonce, verifier) values ($1, $2, $3)")
-        .bind(digest(state.as_bytes()))
-        .bind(&nonce)
-        .bind(&verifier)
-        .execute(&app.database)
-        .await
-        .map_err(unavailable)?;
+    sqlx::query(
+        "insert into sign_ins_begun (state, nonce, verifier, replaces) values ($1, $2, $3, $4)",
+    )
+    .bind(digest(state.as_bytes()))
+    .bind(&nonce)
+    .bind(&verifier)
+    .bind(replaces)
+    .execute(&app.database)
+    .await
+    .map_err(unavailable)?;
     let mut page = known.authorization.clone();
     page.query_pairs_mut()
         .append_pair("response_type", "code")
@@ -320,7 +325,7 @@ async fn finish(
     let provider = app.login.as_ref().ok_or(Problem::NOT_FOUND)?;
     let mut email = None;
     let entered = async {
-        let (nonce, verifier) = begun(&app, &headers, back.state.as_deref()).await?;
+        let (nonce, verifier, replaces) = begun(&app, &headers, back.state.as_deref()).await?;
         if back.error.is_some() {
             return Err(Error::Refused(Refusal::Provider));
         }
@@ -328,10 +333,11 @@ async fn finish(
         let code = code.ok_or(Error::Refused(Refusal::Provider))?;
         let person = provider.exchange(code, &verifier, &nonce).await?;
         email.clone_from(&person.email);
-        accounts::enter(&app.database, &provider.login, &person).await
+        let account = accounts::enter(&app.database, &provider.login, &person).await?;
+        Ok((account, replaces))
     };
-    let account = match entered.await {
-        Ok(account) => account,
+    let (account, replaces) = match entered.await {
+        Ok(entered) => entered,
         Err(Error::Refused(refusal)) => {
             return Err(refuse(&app, refusal, email.as_deref()).await?.problem());
         }
@@ -348,6 +354,10 @@ async fn finish(
         .insert(sessions::BROWSER, devices::browser(&headers))
         .await
         .map_err(unavailable)?;
+    session
+        .insert(sessions::REPLACES, replaces)
+        .await
+        .map_err(unavailable)?;
     accounts::keep_sign_in(&app.database, account)
         .await
         .map_err(unavailable)?;
@@ -359,12 +369,13 @@ async fn finish(
     Ok((StatusCode::SEE_OTHER, headers).into_response())
 }
 
-/// The nonce and the verifier of the sign-in this browser began, which it can come back from only once.
+/// The nonce and the verifier of the sign-in this browser began, which it can come back from only once, and
+/// the device it was then.
 async fn begun(
     app: &App,
     headers: &HeaderMap,
     state: Option<&str>,
-) -> Result<(String, String), Error> {
+) -> Result<(String, String, Option<Uuid>), Error> {
     let held = headers
         .get_all(header::COOKIE)
         .iter()
@@ -378,7 +389,7 @@ async fn begun(
     };
     sqlx::query_as(
         "delete from sign_ins_begun where state = $1 and at > now() - interval '10 minutes'
-         returning nonce, verifier",
+         returning nonce, verifier, replaces",
     )
     .bind(digest(state.as_bytes()))
     .fetch_optional(&app.database)
