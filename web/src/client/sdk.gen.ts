@@ -2,7 +2,7 @@
 
 import type { Client, ClientMeta, Options as Options2, RequestResult, TDataShape } from './client';
 import { client } from './client.gen';
-import type { AccountData, AccountResponses, BeginData, BeginErrors, CancelData, CancelErrors, CancelResponses, FinishData, FinishErrors, HealthzData, HealthzResponses, InfoData, InfoResponses, ListData, ListResponses, ReadyzData, ReadyzErrors, ReadyzResponses, RetryData, RetryErrors, RetryResponses, SignOutData, SignOutResponses } from './types.gen';
+import type { AccountData, AccountResponses, BeginData, BeginErrors, CancelData, CancelErrors, CancelResponses, ConfirmScanData, ConfirmScanErrors, ConfirmScanResponses, FinishData, FinishErrors, HealthzData, HealthzResponses, InfoData, InfoResponses, ListData, ListResponses, ProblemsData, ProblemsResponses, ReadyzData, ReadyzErrors, ReadyzResponses, RetryData, RetryErrors, RetryResponses, ScanData, ScanErrors, ScanResponses, SignOutData, SignOutResponses } from './types.gen';
 
 export type Options<TData extends TDataShape = TDataShape, ThrowOnError extends boolean = boolean, TResponse = unknown> = Options2<TData, ThrowOnError, TResponse> & {
     /**
@@ -63,6 +63,38 @@ export const retry = <ThrowOnError extends boolean = false>(options: Options<Ret
     security: [{ scheme: 'bearer', type: 'http' }],
     url: '/v1/admin/jobs/{id}/retry',
     ...options
+});
+
+/**
+ * What is wrong with the music folder.
+ */
+export const problems = <ThrowOnError extends boolean = false>(options?: Options<ProblemsData, ThrowOnError>): RequestResult<ProblemsResponses, unknown, ThrowOnError> => (options?.client ?? client).get<ProblemsResponses, unknown, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/v1/admin/problems',
+    ...options
+});
+
+/**
+ * Asks for a scan of the music folder. During one, it is one more pass at its end, however many ask.
+ */
+export const scan = <ThrowOnError extends boolean = false>(options?: Options<ScanData, ThrowOnError>): RequestResult<ScanResponses, ScanErrors, ThrowOnError> => (options?.client ?? client).post<ScanResponses, ScanErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/v1/admin/scan',
+    ...options
+});
+
+/**
+ * Accepts that files are gone from the music folder, and asks for a scan, which marks them missing. Nothing is
+ * deleted.
+ */
+export const confirmScan = <ThrowOnError extends boolean = false>(options: Options<ConfirmScanData, ThrowOnError>): RequestResult<ConfirmScanResponses, ConfirmScanErrors, ThrowOnError> => (options.client ?? client).post<ConfirmScanResponses, ConfirmScanErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/v1/admin/scan/confirm',
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+    }
 });
 
 /**
