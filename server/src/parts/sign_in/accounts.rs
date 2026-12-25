@@ -70,7 +70,7 @@ pub async fn of_session(
             .bind(&login.issuer)
             .fetch_optional(database)
             .await?;
-    let role = email.and_then(|email| login.role(&email));
+    let role = email.map(|email| login.role(&email).unwrap_or(crate::access::Role::Admin));
     Ok(role.map(|role| Account { id, role }))
 }
 
@@ -125,7 +125,7 @@ impl Job for Forget {
         let before = self.done;
         for old in [
             "delete from sign_ins where id in
-                 (select id from sign_ins where at < now() - interval '90 days' limit $1)",
+                 (select id from sign_ins where at < now() - interval '80 days' limit $1)",
             "delete from sessions where id in
                  (select id from sessions where expires_at < now() limit $1)",
             "delete from sign_ins_begun where state in

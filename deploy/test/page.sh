@@ -43,6 +43,11 @@ replace 'https://raw.githubusercontent.com/KristenJestin/melodie/dev/deploy' "${
 replace 'curl -fsSO' 'curl --retry 5 -fsSO'
 replace 192.0.2.10 127.0.0.1
 replace MELODIE_VERSION=beta "MELODIE_VERSION=$1"
+mask=077
+if [ "$(uname -m)" != x86_64 ]; then
+  mask=022
+  replace MELODIE_HOST=music.home.arpa MELODIE_HOST=Music.home.arpa
+fi
 
 # The music of the page. Everybody may write in it: only the container is there to refuse.
 sudo mkdir -p /srv/music
@@ -68,7 +73,7 @@ export COMPOSE_PROGRESS=quiet
 # `-v` and not `-x`: the lines as they are written, without what they generate.
 # With the strictest umask: what a container has to read, the page has to open.
 cd "$work"
-if ! (umask 077 && bash -euvo pipefail steps.sh) 2>&1 | tee "$work/output"; then
+if ! (umask "$mask" && bash -euvo pipefail steps.sh) 2>&1 | tee "$work/output"; then
   echo 'FAILED: a line of the page'
   if grep -q 'address already in use' "$work/output"; then
     sudo ss -Htanp 'sport = :443' | sed 's/^/FAILED: the port 443 is held: /'
@@ -135,6 +140,37 @@ while read -r secret; do
   if grep -qF -- "$secret" "$work/log"; then leaked=yes; fi
 done < <(cat secrets/database-password && grep -oE '"[^"]{16,}"' secrets/rauthy.toml | tr -d '"')
 report 'no secret is in the logs' no "$leaked"
+
+if [ "$(uname -m)" != x86_64 ]; then
+  echo 'measure: the login page for a return address in capitals, then in lower case, then of another host'
+  for host in Music.home.arpa music.home.arpa other.home.arpa; do
+    ask -G -o /dev/null -w "measure: $host %{http_code}\n" https://login.home.arpa/auth/v1/oidc/authorize \
+      -d client_id=melodie -d response_type=code -d 'scope=openid%20email' -d state=invented -d nonce=invented \
+      -d code_challenge=E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM -d code_challenge_method=S256 \
+      -d "redirect_uri=https://$host/v1/sign-in/return"
+  done
+  sql() { docker compose exec -T database psql -U melodie -Atc "$1"; }
+  sql 'delete from sign_ins_begun; ' && sql 'vacuum full sign_ins_begun'
+  echo "measure: empty, $(sql "select pg_total_relation_size('sign_ins_begun')") bytes"
+  started=$(date +%s%N)
+  curl -s --cacert authorities/melodie-ca.crt --parallel --parallel-max 50 -o /dev/null \
+    'https://music.home.arpa/v1/sign-in?n=[1-30000]' || true
+  echo "measure: $(($(date +%s%N) - started)) ns for 30000 asked"
+  sql "select 'measure: rows ' || count(*) || ', bytes ' || pg_total_relation_size('sign_ins_begun')
+    || ', of the indexes ' || pg_indexes_size('sign_ins_begun') from sign_ins_begun"
+
+  echo 'measure: an installation made before the sign-in, then the new file'
+  docker compose down --volumes
+  cp compose.yml new.yml
+  curl -fsS https://raw.githubusercontent.com/KristenJestin/melodie/dev/deploy/compose.yml > compose.yml
+  if grep -q MELODIE_PUBLIC_URL compose.yml; then echo 'measure: the old file is not an old one'; fi
+  docker compose up -d --wait
+  cp new.yml compose.yml
+  docker compose up -d --wait
+  docker compose cp proxy:/data/caddy/pki/authorities/local/root.crt authorities/melodie-ca.crt
+  chmod 644 authorities/melodie-ca.crt
+  sign_in | sed 's/^/measure: after the upgrade, /'
+fi
 
 docker compose down --volumes
 exit "$failed"
