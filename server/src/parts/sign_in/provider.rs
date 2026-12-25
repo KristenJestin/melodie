@@ -12,7 +12,8 @@ use reqwest::{Certificate, Client};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, OwnedMutexGuard};
+use tracing::Instrument;
 use url::Url;
 
 use super::{Error, Refusal};
@@ -31,8 +32,8 @@ const PATIENCE: Duration = Duration::from_secs(5);
 pub struct Provider {
     pub login: Login,
     known: RwLock<Option<Arc<Known>>>,
-    /// Held by the one request that asks the provider: when it did so last.
-    asked: Mutex<Option<Instant>>,
+    /// Held while the provider is asked: when it was so last.
+    asked: Arc<Mutex<Option<Instant>>>,
 }
 
 /// Without what the configuration holds.
@@ -87,7 +88,7 @@ impl Provider {
         Provider {
             login,
             known: RwLock::default(),
-            asked: Mutex::default(),
+            asked: Arc::default(),
         }
     }
 
@@ -95,37 +96,44 @@ impl Provider {
     /// hold it. When the provider does not answer, what was known still serves, and one request a minute
     /// waits for it. Without the key named, the provider was asked since this call: else nobody can say that
     /// the key is a wrong one, and the provider counts as unreachable.
-    pub(super) async fn known(&self, key: Option<&str>) -> Result<Arc<Known>, Error> {
+    pub(super) async fn known(self: &Arc<Self>, key: Option<&str>) -> Result<Arc<Known>, Error> {
         let read = || self.known.read().expect("nothing panics with it").clone();
         let holds = |known: &Known| key.is_none_or(|key| known.keys.find(key).is_some());
         let enough = |known: &Known| known.since.elapsed() < FRESH && holds(known);
         let called = Instant::now();
-        let (mut asked, pause) = match read().filter(|known| holds(known)) {
+        let asked = self.asked.clone();
+        let (asked, pause) = match read().filter(|known| holds(known)) {
             Some(known) if enough(&known) => return Ok(known),
-            Some(known) => match self.asked.try_lock() {
+            Some(known) => match asked.try_lock_owned() {
                 Ok(asked) => (asked, OLD_PAUSE),
                 // Somebody asks already.
                 Err(_) => return Ok(known),
             },
-            None => (self.asked.lock().await, PAUSE),
+            None => (asked.lock_owned().await, PAUSE),
         };
         // Another request may have asked meanwhile.
         if !read().is_some_and(|known| enough(&known))
             && asked.is_none_or(|asked| asked.elapsed() > pause)
         {
-            let answer = tokio::time::timeout(PATIENCE, self.ask()).await;
-            let answer = answer.unwrap_or_else(|_| Err("it is too slow to answer".to_owned()));
-            *asked = Some(Instant::now());
-            match answer {
-                Ok(known) => {
-                    *self.known.write().expect("nothing panics with it") = Some(Arc::new(known));
-                }
-                Err(cause) => tracing::warn!(cause, "the login provider cannot be asked"),
-            }
+            // On its own: who asks may go away before the answer, which serves the others.
+            let renewed = self.clone().renew(asked).in_current_span();
+            let _ = tokio::spawn(renewed).await;
         }
         read()
             .filter(|known| holds(known) || known.since >= called)
             .ok_or(Error::Unreachable)
+    }
+
+    async fn renew(self: Arc<Self>, mut asked: OwnedMutexGuard<Option<Instant>>) {
+        let answer = tokio::time::timeout(PATIENCE, self.ask()).await;
+        let answer = answer.unwrap_or_else(|_| Err("it is too slow to answer".to_owned()));
+        *asked = Some(Instant::now());
+        match answer {
+            Ok(known) => {
+                *self.known.write().expect("nothing panics with it") = Some(Arc::new(known));
+            }
+            Err(cause) => tracing::warn!(cause, "the login provider cannot be asked"),
+        }
     }
 
     async fn ask(&self) -> Result<Known, String> {
@@ -188,7 +196,7 @@ impl Provider {
     /// Gives the code back to the provider and reads who came. The other tokens it answers are dropped: the
     /// server asks it nothing in the name of a person.
     pub(super) async fn exchange(
-        &self,
+        self: &Arc<Self>,
         code: &str,
         verifier: &str,
         nonce: &str,
@@ -234,7 +242,7 @@ impl Provider {
 
     /// Who an application speaks for. An id token says who somebody is and opens nothing: an access token
     /// says what it is in its header (RFC 9068) or, for the providers before it, in its claims.
-    pub(super) async fn bearer(&self, token: &str) -> Result<Person, Error> {
+    pub(super) async fn bearer(self: &Arc<Self>, token: &str) -> Result<Person, Error> {
         let (header, claims) = self.check(token).await?;
         let named = header.typ.as_deref().unwrap_or_default();
         let access = matches!(
@@ -248,7 +256,7 @@ impl Provider {
     }
 
     /// Signature, issuer, audience and dates. The key says which signatures are taken, never the token.
-    async fn check(&self, token: &str) -> Result<(Header, Claims), Error> {
+    async fn check(self: &Arc<Self>, token: &str) -> Result<(Header, Claims), Error> {
         let header = decode_header(token).map_err(refused)?;
         let known = self.known(header.kid.as_deref()).await?;
         let key = match &header.kid {

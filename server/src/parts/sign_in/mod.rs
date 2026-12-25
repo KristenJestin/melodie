@@ -7,6 +7,7 @@ mod provider;
 mod sessions;
 
 use std::pin::Pin;
+use std::sync::Arc;
 use std::time::Duration;
 
 use axum::extract::{Query, State};
@@ -155,7 +156,7 @@ impl SignIn for Accounts {
         request: &'a Parts,
     ) -> Pin<Box<dyn Future<Output = Result<Option<Account>, Problem>> + Send + 'a>> {
         Box::pin(async move {
-            let Some(provider) = app.login.as_deref() else {
+            let Some(provider) = &app.login else {
                 return Ok(None);
             };
             match request.headers.get(header::AUTHORIZATION) {
@@ -168,7 +169,7 @@ impl SignIn for Accounts {
 
 async fn from_token(
     app: &App,
-    provider: &Provider,
+    provider: &Arc<Provider>,
     said: &HeaderValue,
 ) -> Result<Option<Account>, Problem> {
     let token = said.to_str().ok().and_then(|said| said.split_once(' '));
@@ -232,7 +233,7 @@ async fn from_session(
     )
 )]
 async fn begin(State(app): State<App>) -> Result<Response, Problem> {
-    let provider = app.login.as_deref().ok_or(Problem::NOT_FOUND)?;
+    let provider = app.login.as_ref().ok_or(Problem::NOT_FOUND)?;
     let known = provider.known(None).await.map_err(|error| match error {
         Error::Database(error) => unavailable(error),
         _ => Problem::UNAVAILABLE,
@@ -294,7 +295,7 @@ async fn finish(
     headers: HeaderMap,
     Query(back): Query<Return>,
 ) -> Result<Response, Problem> {
-    let provider = app.login.as_deref().ok_or(Problem::NOT_FOUND)?;
+    let provider = app.login.as_ref().ok_or(Problem::NOT_FOUND)?;
     let mut email = None;
     let entered = async {
         let (nonce, verifier) = begun(&app, &headers, back.state.as_deref()).await?;
