@@ -306,11 +306,11 @@
           "missing": {
             "$ref": "#/components/schemas/Missing"
           },
-          "unreadable": {
-            "$ref": "#/components/schemas/Unreadable"
-          },
           "undecided": {
             "$ref": "#/components/schemas/Undecided"
+          },
+          "unreadable": {
+            "$ref": "#/components/schemas/Unreadable"
           }
         },
         "required": [

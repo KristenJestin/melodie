@@ -6,7 +6,9 @@
 //! file says of another one, or of an address, leads nowhere.
 
 use std::ffi::{OsStr, OsString};
-use std::io::ErrorKind;
+use std::fs::File;
+use std::io::{ErrorKind, Seek, Write};
+use std::os::fd::FromRawFd;
 use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::Path;
 use std::pin::pin;
@@ -46,13 +48,32 @@ const NOT_STARTED: &str = "The program ffmpeg does not start: check that it is i
 /// The names that `ffmpeg` gives to the formats that are read. Not its lists of files.
 const FORMATS: &str = "aac,aiff,flac,mov,mp3,ogg,wav,wv";
 
-/// The program as a reader of this file. It only comes back when it fails.
+/// A WAV of 8 samples: what `ffmpeg` can always read, if it can run at all.
+const GOOD: &[u8; 60] =
+    b"RIFF\x34\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x40\x1f\0\0\x80\x3e\0\0\x02\0\x10\0\
+    data\x10\0\0\0\x01\0\x02\0\x03\0\x04\0\x05\0\x06\0\x07\0\x08\0";
+
+/// The program as a reader of this file, of `GOOD` without one. It only comes back when it fails.
 pub fn serve(file: Option<OsString>) -> ExitCode {
-    println!("{}", become_ffmpeg(Path::new(&file.unwrap_or_default())));
+    println!("{}", become_ffmpeg(file.as_deref().map(Path::new)));
     ExitCode::FAILURE
 }
 
-fn become_ffmpeg(file: &Path) -> &'static str {
+fn good() -> std::io::Result<File> {
+    // SAFETY: the name is a C string, and the descriptor is new: nothing else owns it.
+    let mut file = unsafe {
+        let file = libc::memfd_create(c"sound".as_ptr(), libc::MFD_CLOEXEC);
+        if file < 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        File::from_raw_fd(file)
+    };
+    file.write_all(GOOD)?;
+    file.rewind()?;
+    Ok(file)
+}
+
+fn become_ffmpeg(file: Option<&Path>) -> &'static str {
     // The first to go when the memory of the machine is missing. Not allowed everywhere, and not needed.
     let _ = std::fs::write("/proc/self/oom_score_adj", "1000");
     // SAFETY: neither takes a pointer. The second ends this process with the server, even one that is killed.
@@ -66,10 +87,14 @@ fn become_ffmpeg(file: &Path) -> &'static str {
     {
         return NO_FFMPEG;
     }
-    let file = match tags::open(file) {
-        Ok(file) => file,
-        Err(Failed::Gone) => return GONE,
-        Err(Failed::Because(_)) => return REFUSED,
+    let file = match file.map(tags::open) {
+        Some(Ok(file)) => file,
+        Some(Err(Failed::Gone)) => return GONE,
+        Some(Err(Failed::Because(_))) => return REFUSED,
+        None => match good() {
+            Ok(file) => file,
+            Err(_) => return NO_FFMPEG,
+        },
     };
     let _not_started = std::process::Command::new("ffmpeg")
         .args(["-nostdin", "-v", "quiet", "-protocol_whitelist", "fd"])
@@ -97,7 +122,12 @@ pub async fn hash(
         }
         _ => return Ok(Err(Failed::Gone)),
     }
-    let hashed = run(program, file).await?;
+    let hashed = run(program, Some(file)).await?;
+    // Nothing is said of a file by an `ffmpeg` that reads none.
+    if matches!(hashed, Err(Failed::Because(Reason::Damaged))) && run(program, None).await?.is_err()
+    {
+        return Err(Failure::new(NOT_STARTED, "it does not read a good sound"));
+    }
     // It may have been written during the reading.
     Ok(match is_the_same() {
         Ok(true) => hashed,
@@ -105,11 +135,11 @@ pub async fn hash(
     })
 }
 
-async fn run(program: &Path, file: &Path) -> Result<Result<String, Failed>, Failure> {
+async fn run(program: &Path, file: Option<&Path>) -> Result<Result<String, Failed>, Failure> {
     let not_started = |error: std::io::Error| Failure::new(NOT_STARTED, error);
     let child = Command::new(program)
         .arg(ARGUMENT)
-        .arg(file)
+        .args(file)
         // The secrets of the server are not for it.
         .env_clear()
         .envs(std::env::var_os("PATH").map(|path| (OsStr::new("PATH"), path)))

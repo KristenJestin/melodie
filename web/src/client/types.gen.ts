@@ -133,8 +133,8 @@ export type Problems = {
     duplicates: Duplicates;
     folder?: Folder | null;
     missing: Missing;
-    unreadable: Unreadable;
     undecided: Undecided;
+    unreadable: Unreadable;
 };
 
 /**

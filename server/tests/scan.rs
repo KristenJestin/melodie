@@ -2093,6 +2093,36 @@ async fn a_sound_that_takes_the_memory_does_not_hold_the_hashes() {
     only_the_sound_of_this_file_is_left_out(greedy, "m.m4a", "damaged").await;
 }
 
+/// It is not the fault of the files: none is listed, and they are hashed once it runs.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_ffmpeg_that_does_not_run_blames_no_file() {
+    const FAILED: &str = "select exists (
+             select from job_notes where reason like 'The program ffmpeg does not start%')";
+    let music = songs(2);
+    let reader = music.outside("reader");
+    let beside = |more: &str| music.outside(format!("reader.{more}"));
+    let script = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/reader.sh");
+    std::os::unix::fs::symlink(script, &reader).unwrap();
+    std::os::unix::fs::symlink(PROGRAM, beside("real")).unwrap();
+    fs::write(beside("broken"), "").unwrap();
+    let database = Database::empty().await;
+    let server = Running::start_with(&database, Some(&music.folder()), &reader).await;
+    server.wait(FAILED).await;
+    assert_eq!(server.count(TRACKS).await, 2);
+    assert_eq!(server.unreadable().await, BTreeMap::new());
+
+    fs::remove_file(beside("broken")).unwrap();
+    // Instead of a minute later.
+    sqlx::query("update apalis.jobs set run_at = now() where status = 'Failed'")
+        .execute(&server.pool)
+        .await
+        .unwrap();
+    server.finished().await;
+    assert!(server.sounds().await.values().all(Value::is_string));
+    assert_eq!(server.unreadable().await, BTreeMap::new());
+    server.stop().await;
+}
+
 /// Not a test: the server as a process that a test can kill.
 #[test]
 #[ignore = "started by other tests"]

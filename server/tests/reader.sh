@@ -1,5 +1,5 @@
 #!/bin/sh
-# The program that reads the tags, for the tests of `scan.rs`, which put a link to it in a folder of their own.
+# The program that reads the tags and the sounds, for the tests of `scan.rs`, which put a link to it in a folder of their own.
 # It is the real one, `$0.real`, but while one of these files is there. It is started without a PATH.
 if [ -e "$0.killed" ]; then
   # As by the system, when the memory of the machine is missing.
@@ -18,6 +18,9 @@ elif [ -e "$0.slow" ]; then
     turn=$((turn + 1))
   done
   kill -XCPU $$
+elif [ -e "$0.broken" ] && [ "$1" = read-sound ]; then
+  # As by an ffmpeg that lacks a library.
+  exit 127
 else
   exec "$0.real" "$@"
 fi
