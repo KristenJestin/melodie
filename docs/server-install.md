@@ -155,8 +155,9 @@ run the same command: they are refused at the first request after this restart, 
   account here, and its place in the list says who is the `admin`. Replaced by the new one, the person is refused, until
   the first one is put back.
 - **What locks everybody out, the `admin` too**: another `LOGIN_HOST`, or the loss of the volume `rauthy`. For Mélodie,
-  the people of this provider are then others, with addresses already linked. There is no way back yet: do not
-  change this name, do not delete this volume.
+  the people of this provider are then others, with addresses already linked. Nothing is deleted: after another
+  `LOGIN_HOST`, put the first one back, run `docker compose up -d --wait`, and the same accounts get in again. For a lost
+  volume there is no way back yet: do not delete it.
 - A session of a browser lasts 7 days. Then, or after a sign-out, the browser goes through the provider again. Somebody
   disabled at the provider alone keeps an open session until then.
 
