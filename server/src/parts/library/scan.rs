@@ -70,8 +70,10 @@ struct Plan {
     to_hash: Option<Vec<usize>>,
     /// How many sounds were refused.
     refused: usize,
-    /// The files known at the path of an arrival that could not be read: they are still there, and no other is them.
-    held: Vec<Uuid>,
+    /// The files known at the path of an arrival whose tags could not be read: for the moment, or until it changes.
+    /// They are perhaps still there, and no other is them; what could be one of the first waits.
+    held: HashSet<Uuid>,
+    unread: HashSet<Uuid>,
     /// Those that were already missing, before this pass.
     missing: HashSet<Uuid>,
     /// How many were recognised at another path, for the log.
@@ -206,7 +208,14 @@ impl Plan {
                         });
                     }
                     Err(failed) => {
-                        self.held.extend(arrival.here);
+                        let for_now =
+                            matches!(failed, Failed::Gone | Failed::Because(Reason::Refused));
+                        let known = if for_now {
+                            &mut self.held
+                        } else {
+                            &mut self.unread
+                        };
+                        known.extend(arrival.here);
                         // It is said once it is read with the others.
                         if let Failed::Because(_) = failed {
                             self.to_read.push(arrival.found);
@@ -215,7 +224,7 @@ impl Plan {
                     }
                 }
             }
-            if arrival.here.is_some() && arrival.hash.is_none() {
+            if arrival.here.is_some() && arrival.hash.is_none() && !arrival.late {
                 hash(&self.program, &file, &mut arrival, &mut self.refused).await?;
             }
             read.push(Kept::of(&arrival));
@@ -227,7 +236,10 @@ impl Plan {
         }
 
         let to_hash = self.to_hash.get_or_insert_with(|| {
-            self.candidates.retain(|it| !self.held.contains(&it.id));
+            self.candidates.retain(|it| !self.unread.contains(&it.id));
+            for candidate in &mut self.candidates {
+                candidate.held = self.held.contains(&candidate.id);
+            }
             let mut to_hash = recognise::to_hash(&self.arrivals, &self.candidates);
             // Taken from the end, in the order of the arrivals.
             to_hash.reverse();
@@ -507,6 +519,7 @@ async fn plan(database: &PgPool, walk: Option<Walk>, program: &Path) -> Result<P
                 ids: None,
                 hash: None,
                 changed: false,
+                late: false,
             });
         } else {
             to_read.push(file);
@@ -543,7 +556,8 @@ async fn plan(database: &PgPool, walk: Option<Walk>, program: &Path) -> Result<P
         candidates,
         to_hash: None,
         refused: 0,
-        held: Vec::new(),
+        held: HashSet::new(),
+        unread: HashSet::new(),
         missing,
         moved: 0,
         replaced: 0,
@@ -570,6 +584,9 @@ async fn refused_last(
     let (mut last, first): (Vec<_>, Vec<_>) = arrivals
         .into_iter()
         .partition(|arrival| left_out.contains(&arrival.found.path));
+    for arrival in &mut last {
+        arrival.late = true;
+    }
     if !last.is_empty() {
         let any = Uuid::now_v7().as_u128() as usize;
         let turn = any % last.len();

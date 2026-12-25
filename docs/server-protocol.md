@@ -249,15 +249,22 @@ talk: a like or a playlist edit made in one does not reach the other.
 - **A sound refused for the moment decides nothing.** When it would tell which track a new or changed file is, the file waits
   for the next scan, listed as `refused`; the others do not wait for it. After 10 sounds refused, a scan
   tries no other: the files that need theirs wait too. The next one begins with those that were not waiting.
-- **A file still at its path is never found elsewhere**, even when it changed and cannot be read this time.
+- **A file still at its path is never found elsewhere**, even when it changed and cannot be read this time. While it is
+  refused for the moment, a file that has the id or the sound of its track waits too, listed as `refused`: it may be the one
+  that was there, moved. When it is `damaged` or `too_large`, that wait would have no end: the other file is a new track, and
+  stays one.
 - **One exception at a known path**: without ids to compare, when the new sound is the one of exactly one known file that is
   gone or whose path has another sound, it is that track, moved. The track that was at this path is then missing, unless it
   is recognised elsewhere.
 - **The audio hash** is computed by the scan for a changed file, and for a new one that its id does not tell; else by a
   `heavy` job after the scan. `ffmpeg` takes the packets as they are, in a process of its own: 1 GB of memory, 60 s of
   computing for a file, and nothing else to read than this file. One that takes longer is `too_large`; one that takes more
-  memory, is cut or has no sound is `damaged`, as `ffmpeg` does not say which. Its track is there all the same. A disk that
-  fails gives no hash. A tag at the end of a FLAC, which this format does not have, changes its hash.
+  memory or has no sound is `damaged`, as `ffmpeg` does not say which. Its track is there all the same.
+- **The limits of the hash**: a file that is cut is `damaged` or has the hash of what is left, depending on its format. A few
+  bytes too many after the sound can make it `damaged`, without a hash: a WavPack with an ID3v1 tag, some `.aac`. A tag at the
+  end of a FLAC, which this format does not have, changes its hash.
+- **A disk that fails gives no hash**, and the file is `refused`. As `ffmpeg` can take that for a damaged file, one that it
+  says damaged is read again to its end. An error that is over by then is missed: the file is `damaged` until it changes.
 - **The 20 %** is of the files known and not already missing. A file recognised at another path is not gone. One whose path
   has another file, and that is recognised nowhere, is. When they are gone, the folder is `incomplete`; it can also
   be `absent` or `empty`. The scans then change nothing at all, new files included, until it is over or an `admin` confirms

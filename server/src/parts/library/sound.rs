@@ -8,7 +8,7 @@
 
 use std::ffi::{OsStr, OsString};
 use std::fs::File;
-use std::io::{ErrorKind, Seek, Write};
+use std::io::{ErrorKind, Read, Seek, Write};
 use std::os::fd::FromRawFd;
 use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::Path;
@@ -26,6 +26,9 @@ use crate::parts::jobs::Failure;
 
 /// What starts the program as a reader of this sound, and not as a server.
 pub const ARGUMENT: &str = "read-sound";
+
+/// After the file: only reads it to its end, to know whether the disk gives it.
+const WHOLE: &str = "whole";
 
 /// The version of what is done here. Raised, every file is hashed again.
 pub const METHOD: i32 = 1;
@@ -57,9 +60,15 @@ const GOOD: &[u8; 60] =
     data\x10\0\0\0\x01\0\x02\0\x03\0\x04\0\x05\0\x06\0\x07\0\x08\0";
 
 /// The program as a reader of this file, of `GOOD` without one. It only comes back when it fails.
-pub fn serve(file: Option<OsString>) -> ExitCode {
-    println!("{}", become_ffmpeg(file.as_deref().map(Path::new)));
-    ExitCode::FAILURE
+pub fn serve(file: Option<OsString>, how: Option<OsString>) -> ExitCode {
+    let whole = how.is_some_and(|it| it == WHOLE);
+    match become_ffmpeg(file.as_deref().map(Path::new), whole) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(said) => {
+            println!("{said}");
+            ExitCode::FAILURE
+        }
+    }
 }
 
 fn good() -> std::io::Result<File> {
@@ -76,7 +85,8 @@ fn good() -> std::io::Result<File> {
     Ok(file)
 }
 
-fn become_ffmpeg(file: Option<&Path>) -> &'static str {
+/// `Ok` when the file was only to be read, and was.
+fn become_ffmpeg(file: Option<&Path>, whole: bool) -> Result<(), &'static str> {
     // The first to go when the memory of the machine is missing. Not allowed everywhere, and not needed.
     let _ = std::fs::write("/proc/self/oom_score_adj", "1000");
     // SAFETY: neither takes a pointer. The second ends this process with the server, even one that is killed.
@@ -88,17 +98,27 @@ fn become_ffmpeg(file: Option<&Path>) -> &'static str {
         .and_then(|()| set(libc::RLIMIT_CORE, 0))
         .is_err()
     {
-        return NO_FFMPEG;
+        return Err(NO_FFMPEG);
     }
-    let file = match file.map(tags::open) {
+    let mut file = match file.map(tags::open) {
         Some(Ok(file)) => file,
-        Some(Err(Failed::Gone)) => return GONE,
-        Some(Err(Failed::Because(_))) => return REFUSED,
+        Some(Err(Failed::Gone)) => return Err(GONE),
+        Some(Err(Failed::Because(_))) => return Err(REFUSED),
         None => match good() {
             Ok(file) => file,
-            Err(_) => return NO_FFMPEG,
+            Err(_) => return Err(NO_FFMPEG),
         },
     };
+    if whole {
+        let mut piece = vec![0; 1 << 20];
+        loop {
+            match file.read(&mut piece) {
+                Ok(0) => return Ok(()),
+                Err(error) if error.kind() != ErrorKind::Interrupted => return Err(REFUSED),
+                _ => {}
+            }
+        }
+    }
     let _not_started = std::process::Command::new("ffmpeg")
         // `-xerror`: else an error of the disk is the end of the file, and what was read before has a hash.
         .args(["-nostdin", "-v", "quiet", "-xerror"])
@@ -110,7 +130,7 @@ fn become_ffmpeg(file: Option<&Path>) -> &'static str {
         .args(["-f", "hash", "-hash", "sha256", "pipe:1"])
         .stdin(file)
         .exec();
-    NO_FFMPEG
+    Err(NO_FFMPEG)
 }
 
 /// The hash of the sound of this file, in hexadecimal. `Gone` when it is not the one with this stamp any more:
@@ -128,11 +148,17 @@ pub async fn hash(
         }
         _ => return Ok(Err(Failed::Gone)),
     }
-    let hashed = run(program, Some(file)).await?;
-    // Nothing is said of a file by an `ffmpeg` that reads none.
-    if matches!(hashed, Err(Failed::Because(Reason::Damaged))) && run(program, None).await?.is_err()
-    {
-        return Err(Failure::new(NOT_STARTED, "it does not read a good sound"));
+    let mut hashed = run(program, &[file.as_os_str()]).await?;
+    if matches!(hashed, Err(Failed::Because(Reason::Damaged))) {
+        // Nothing is said of a file by an `ffmpeg` that reads none.
+        if run(program, &[]).await?.is_err() {
+            return Err(Failure::new(NOT_STARTED, "it does not read a good sound"));
+        }
+        // Nor by one that takes an error of the disk for one of the file. An error that is over by now is missed.
+        let read = run(program, &[file.as_os_str(), OsStr::new(WHOLE)]).await?;
+        if matches!(read, Err(Failed::Because(Reason::Refused))) {
+            hashed = read;
+        }
     }
     // It may have been written during the reading.
     Ok(match is_the_same() {
@@ -141,7 +167,8 @@ pub async fn hash(
     })
 }
 
-async fn run(program: &Path, file: Option<&Path>) -> Result<Result<String, Failed>, Failure> {
+/// The program as `serve`. One that says nothing and succeeds, as after `WHOLE`, gives no hash: `Damaged`.
+async fn run(program: &Path, file: &[&OsStr]) -> Result<Result<String, Failed>, Failure> {
     let not_started = |error: std::io::Error| Failure::new(NOT_STARTED, error);
     let child = Command::new(program)
         .arg(ARGUMENT)
@@ -189,8 +216,9 @@ async fn run(program: &Path, file: Option<&Path>) -> Result<Result<String, Faile
             Some(sum) => return Ok(Ok(sum)),
             None => Reason::Damaged,
         },
-        // 255: it was asked to stop from the outside, as by the signals below. No file does that. 251: the disk
-        // failed. Some formats make a damaged file of it: there is no hash either.
+        // 255: it was asked to stop from the outside, as by the signals below. A file made for it could give this
+        // too: it is then tried at each scan, among the few that a scan tries. 251: the disk failed. For some
+        // formats, `ffmpeg` says that the file is damaged: see `hash`.
         (_, Some(251 | 255), _)
         | (_, _, Some(libc::SIGKILL | libc::SIGTERM | libc::SIGINT | libc::SIGHUP)) => {
             Reason::Refused

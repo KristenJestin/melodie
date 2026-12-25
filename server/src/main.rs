@@ -13,7 +13,9 @@ fn main() -> ExitCode {
     let mut arguments = std::env::args_os().skip(1);
     match arguments.next() {
         Some(it) if it == reader::ARGUMENT => return reader::serve(),
-        Some(it) if it == sound::ARGUMENT => return sound::serve(arguments.next()),
+        Some(it) if it == sound::ARGUMENT => {
+            return sound::serve(arguments.next(), arguments.next());
+        }
         _ => {}
     }
     let config = match Config::read(|name| std::env::var_os(name)) {

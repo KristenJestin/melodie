@@ -4,7 +4,7 @@
 //! All the files of a scan are compared at once with all those that are gone, and what comes out is written in one
 //! transaction: decided one after the other, a choice between two would look sure once the first is written.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
 use serde::Serialize;
@@ -52,6 +52,8 @@ pub struct Arrival {
     pub hash: Option<Result<String, Reason>>,
     /// Whether it changed since the folder was listed. Its sound is then said `Refused`.
     pub changed: bool,
+    /// Whether the last scan left it out as refused. Its sound is then read after all the others.
+    pub late: bool,
 }
 
 impl Arrival {
@@ -71,6 +73,8 @@ pub struct Candidate {
     pub id: Uuid,
     pub ids: Ids,
     pub hash: Option<String>,
+    /// Whether the file at its path cannot be read for the moment. It is perhaps still this one.
+    pub held: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -89,11 +93,12 @@ pub fn recognise(arrivals: &[Arrival], candidates: &[Candidate]) -> Vec<Verdict>
     let places = candidates.iter().enumerate();
     let places: HashMap<Uuid, usize> = places.map(|(at, it)| (it.id, at)).collect();
     let mut verdicts: Vec<Option<Verdict>> = vec![None; arrivals.len()];
-    let mut free = vec![true; candidates.len()];
+    let mut free: Vec<bool> = candidates.iter().map(|it| !it.held).collect();
     let mut given = vec![false; candidates.len()];
 
     // At the same path, it is the same unless both its sound and its ids are others.
     let mut unsure = Vec::new();
+    let mut waiting = Vec::new();
     let hashed = candidates.iter().filter(|it| it.hash.is_some()).count();
     for (at, arrival) in arrivals.iter().enumerate() {
         let here = arrival.here.and_then(|id| places.get(&id).copied());
@@ -102,6 +107,7 @@ pub fn recognise(arrivals: &[Arrival], candidates: &[Candidate]) -> Vec<Verdict>
             verdicts[at] = Some(Verdict::Waits);
             if let Some(here) = here {
                 free[here] = false;
+                waiting.push(&candidates[here]);
             }
             continue;
         }
@@ -117,6 +123,7 @@ pub fn recognise(arrivals: &[Arrival], candidates: &[Candidate]) -> Vec<Verdict>
         if arrival.is_refused() && same_ids != Some(true) && hashed > usize::from(itself) {
             verdicts[at] = Some(Verdict::Waits);
             free[here] = false;
+            waiting.push(known);
             continue;
         }
         match (same_sound, same_ids) {
@@ -133,6 +140,22 @@ pub fn recognise(arrivals: &[Arrival], candidates: &[Candidate]) -> Vec<Verdict>
     let mut is_unsure = vec![false; arrivals.len()];
     for (at, _) in &unsure {
         is_unsure[*at] = true;
+    }
+
+    // What could be a file whose path waits is not decided before it: that one may be somewhere else now.
+    let held = candidates.iter().filter(|it| it.held).chain(waiting);
+    let (mut held_ids, mut held_sounds) = (HashSet::new(), HashSet::new());
+    for candidate in held {
+        held_ids.extend(candidate.ids.release_track);
+        held_sounds.extend(candidate.hash.as_deref());
+    }
+    for (at, arrival) in arrivals.iter().enumerate() {
+        let id = arrival.ids.and_then(|ids| ids.release_track);
+        let by_id = !is_unsure[at] && id.is_some_and(|id| held_ids.contains(&id));
+        let by_sound = (arrival.sound()).is_some_and(|sound| held_sounds.contains(sound));
+        if verdicts[at].is_none() && (by_id || by_sound) {
+            verdicts[at] = Some(Verdict::Waits);
+        }
     }
 
     let sounds_to_compare =
@@ -187,7 +210,7 @@ pub fn recognise(arrivals: &[Arrival], candidates: &[Candidate]) -> Vec<Verdict>
 
     // A known path is worth more than a choice between several.
     for (at, here) in unsure {
-        if !matches!(verdicts[at], Some(Verdict::Is(_))) && !given[here] {
+        if !matches!(verdicts[at], Some(Verdict::Is(_) | Verdict::Waits)) && !given[here] {
             verdicts[at] = Some(Verdict::Is(here));
         }
     }
@@ -200,14 +223,19 @@ pub fn recognise(arrivals: &[Arrival], candidates: &[Candidate]) -> Vec<Verdict>
     verdicts.collect()
 }
 
-/// Those whose sound is needed: their ids say nothing sure, and there is a sound to compare with.
+/// Those whose sound is needed: their ids say nothing sure, and there is a sound to compare with. And the late ones
+/// at a known path: the sound of the others there is read with their tags.
 pub fn to_hash(arrivals: &[Arrival], candidates: &[Candidate]) -> Vec<usize> {
     if candidates.iter().all(|it| it.hash.is_none()) {
         return Vec::new();
     }
     let verdicts = recognise(arrivals, candidates).into_iter().enumerate();
     verdicts
-        .filter(|(at, verdict)| !matches!(verdict, Verdict::Is(_)) && arrivals[*at].hash.is_none())
+        .filter(|(at, verdict)| {
+            let arrival = &arrivals[*at];
+            let late = arrival.late && arrival.here.is_some();
+            arrival.hash.is_none() && (late || !matches!(verdict, Verdict::Is(_) | Verdict::Waits))
+        })
         .map(|(at, _)| at)
         .collect()
 }
@@ -234,6 +262,7 @@ pub async fn candidates(
             id: row.try_get("id")?,
             ids: ids_of(&row)?,
             hash: row.try_get("audio_hash")?,
+            held: false,
         })
     });
     candidates.collect()
@@ -463,6 +492,7 @@ mod tests {
             id: Uuid::from_u128(id),
             ids,
             hash: (!hash.is_empty()).then(|| hash.to_owned()),
+            held: false,
         }
     }
 
@@ -483,6 +513,7 @@ mod tests {
             ids: Some(ids),
             hash: (!hash.is_empty()).then(|| Ok(hash.to_owned())),
             changed: false,
+            late: false,
         }
     }
 
@@ -526,7 +557,7 @@ mod tests {
             recognise(&[refused(0, none)], &[gone(1, none, "")]),
             [Verdict::New]
         );
-        // The others do not wait, and none gets the id of what waits.
+        // What could be the one that waits does too, by its sound or by its id. The others do not.
         let candidates = [gone(1, ids(1, 1), "a"), gone(2, none, "b")];
         let arrivals = [
             refused(1, ids(2, 2)),
@@ -535,7 +566,19 @@ mod tests {
         ];
         assert_eq!(
             recognise(&arrivals, &candidates),
-            [Verdict::Waits, Verdict::New, Verdict::Is(1)]
+            [Verdict::Waits, Verdict::Waits, Verdict::Is(1)]
+        );
+        let mut held = gone(1, ids(1, 1), "a");
+        held.held = true;
+        let arrivals = [
+            found(0, ids(3, 1), "c"),
+            found(0, none, "a"),
+            found(2, none, "a"),
+            found(0, ids(1, 3), "c"),
+        ];
+        assert_eq!(
+            recognise(&arrivals, &[held, gone(2, none, "b")]),
+            [Verdict::Waits, Verdict::Waits, Verdict::Waits, Verdict::New]
         );
     }
 
@@ -670,5 +713,9 @@ mod tests {
         let arrivals = [found(0, ids(1, 1), ""), found(0, none, "")];
         assert_eq!(to_hash(&arrivals, &candidates), [1]);
         assert!(to_hash(&arrivals, &[gone(1, none, "")]).is_empty());
+        // Its ids would be enough, but its sound was not read with its tags.
+        let mut late = found(1, ids(1, 1), "");
+        late.late = true;
+        assert_eq!(to_hash(&[late], &candidates), [0]);
     }
 }
