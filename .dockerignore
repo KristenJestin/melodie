@@ -3,6 +3,7 @@
 !Cargo.toml
 !Cargo.lock
 !android/bindings
+!assets/brand/icon-small.svg
 !core
 !desktop
 !server

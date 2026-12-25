@@ -4,6 +4,7 @@ WORKDIR /melodie/web
 COPY web/package.json web/package-lock.json ./
 RUN npm ci --ignore-scripts
 COPY web .
+COPY assets/brand/icon-small.svg /melodie/assets/brand/
 RUN npm run build
 
 FROM rust:1.100.1-alpine3.25 AS build

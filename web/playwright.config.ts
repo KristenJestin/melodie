@@ -1,10 +1,16 @@
 import { defineConfig } from "@playwright/test"
 
+// The built pages, with the headers of vite.config.ts: what the server sends.
+const served = (mode: string, port: number) => ({ command: `npx vite preview --outDir ${mode} --port ${port}`, url: `http://localhost:${port}/theme.js` })
+
 export default defineConfig({
-  testDir: "tests",
   forbidOnly: true,
   reporter: "list",
-  use: { baseURL: "http://localhost:4173", browserName: "chromium", locale: "fr-FR", viewport: { width: 1280, height: 900 } },
-  // The built page, with the headers of vite.config.ts: what the server will send.
-  webServer: { command: "npx vite preview --mode components --outDir dist-components", url: "http://localhost:4173/components.html" },
+  use: { browserName: "chromium", locale: "fr-FR", viewport: { width: 1280, height: 900 } },
+  projects: [
+    { name: "components", testDir: "tests", testIgnore: "app/**", use: { baseURL: "http://localhost:4173" } },
+    // The application, whose server is invented by the tests.
+    { name: "app", testDir: "tests/app", use: { baseURL: "http://localhost:4174" } },
+  ],
+  webServer: [served("dist-components", 4173), served("dist", 4174)],
 })

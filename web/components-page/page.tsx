@@ -18,7 +18,7 @@ const w = words({
 export const Page = () => (
   <>
     <main class="h-full overflow-y-auto bg-background">
-      <div class="page">
+      <div class="page settle">
         <PageTitle title={w.title} text={w.text}>
           <Button variant="primary" size="large"><Icon of={Play} fill />{w.play}</Button>
           <Button size="large"><Icon of={Shuffle} />{w.shuffle}</Button>

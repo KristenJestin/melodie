@@ -7,9 +7,10 @@ import { Button, type ButtonProps } from "~/components/ui/button"
 
 type Side = "top" | "bottom" | "left" | "right"
 
-/** Solid UI's tooltip: the name of what it is put on. `trigger` gets the props of the part and must spread them. */
-export const Tooltip = (props: { text: string; side?: Side; trigger: (part: object) => JSX.Element }) => (
-  <TooltipPrimitive.Tooltip>
+/** Solid UI's tooltip: the name of what it is put on. `trigger` gets the props of the part and must spread them.
+ *  `disabled`: while that name is already written there. */
+export const Tooltip = (props: { text: string; side?: Side; disabled?: boolean; trigger: (part: object) => JSX.Element }) => (
+  <TooltipPrimitive.Tooltip disabled={props.disabled}>
     <TooltipPrimitive.TooltipTrigger render={(part) => props.trigger(part)} />
     <TooltipPrimitive.TooltipContent side={props.side ?? "top"} class="pop z-50 w-fit max-w-tooltip rounded-md bg-foreground px-12 py-6 text-small text-background">
       {props.text}

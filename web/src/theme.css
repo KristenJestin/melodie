@@ -122,12 +122,17 @@
   --spacing-64: var(--space-64);
 
   --container-menu: var(--size-menu);
+  --container-sidebar: var(--size-sidebar);
+  --container-drawer: var(--size-drawer);
   --container-tooltip: var(--size-tooltip);
   --container-toast: var(--size-toast);
   --container-dialog: var(--size-dialog);
+  --container-card: var(--size-card);
   --container-narrow: var(--size-narrow);
+  --container-wide: var(--size-wide);
   --container-page: var(--size-page);
   --breakpoint-narrow: 40rem;
+  --breakpoint-wide: 48rem;
 
   --radius-sm: var(--radius-sm);
   --radius-thumb: var(--radius-thumb);

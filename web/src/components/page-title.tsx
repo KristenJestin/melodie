@@ -1,5 +1,5 @@
 import type { JSX } from "@solidjs/web"
-import { onSettled, Show } from "solid-js"
+import { createEffect, onSettled, Show } from "solid-js"
 
 import { still } from "~/lib/motion"
 
@@ -10,6 +10,11 @@ export const PageTitle = (props: { title: string; text?: string; children?: JSX.
   let words!: HTMLDivElement
   let title!: HTMLHeadingElement
   let bar!: HTMLSpanElement
+  // The name of the tab.
+  createEffect(
+    () => props.title,
+    (title) => void (document.title = `${title} · Mélodie`),
+  )
   onSettled(() => {
     const main = head.closest("main")!
     const follow = () => {
