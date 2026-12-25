@@ -350,7 +350,7 @@ async fn begun(
         return Err(refused);
     };
     sqlx::query_as(
-        "delete from sign_ins_begun where state = $1
+        "delete from sign_ins_begun where state = $1 and at > now() - interval '10 minutes'
          returning nonce, verifier",
     )
     .bind(digest(state.as_bytes()))

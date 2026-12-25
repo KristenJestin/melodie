@@ -73,7 +73,7 @@ impl SessionStore for Sessions {
     async fn load(&self, id: &Id) -> Result<Option<Record>> {
         let kept: Option<(Uuid, i64)> = sqlx::query_as(
             "select account, extract(epoch from expires_at)::bigint from sessions
-             where id = $1",
+             where id = $1 and expires_at > now()",
         )
         .bind(key(id))
         .fetch_optional(&self.0)
