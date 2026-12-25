@@ -25,6 +25,7 @@ use tokio_rustls::rustls::ServerConfig;
 use tokio_rustls::rustls::crypto::aws_lc_rs;
 use tokio_rustls::rustls::pki_types::PrivateKeyDer;
 use tokio_rustls::server::TlsStream;
+use uuid::Uuid;
 
 pub const CLIENT: &str = "melodie";
 const KEY: &str = "invented-key";
@@ -121,6 +122,7 @@ impl Provider {
         json!({
             "iss": self.issuer, "aud": CLIENT, "azp": CLIENT, "sub": subject,
             "email": email, "email_verified": true, "iat": now(), "exp": now() + 300,
+            "jti": Uuid::now_v7(),
         })
     }
 
