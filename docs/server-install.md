@@ -1,7 +1,6 @@
 # Installing the server
 
-From nothing to a first sign-in, on a private network. The server has no page of its own yet and does not read
-the music yet: this page grows with it.
+From nothing to a first sign-in, on a private network. The server does not show the music yet: this page grows with it.
 
 **It is made for a private network**, at home or behind a VPN. Do not open its ports to the Internet.
 
@@ -132,16 +131,21 @@ curl -fsS --cacert authorities/melodie-ca.crt -w '%{http_code}\n' https://music.
 curl -fsS --cacert authorities/melodie-ca.crt -o /dev/null -w '%{http_code}\n' https://login.home.arpa/auth/v1/
 ```
 
-Both say `200`. In a browser, `https://login.home.arpa/auth/v1/` shows the page of the login provider. Its first
+Both say `200`. The pages of Mélodie are at `https://music.home.arpa/`:
+
+```sh
+curl -fsS --cacert authorities/melodie-ca.crt https://music.home.arpa/ | grep '<title>'
+```
+
+In a browser, `https://login.home.arpa/auth/v1/` shows the page of the login provider. Its first
 account is the address of `LOGIN_ADMIN`, with the `password_plain` of `secrets/rauthy.toml`: it was only read at the
 first start, so change it there and remove the line.
 
 ## 8. The first sign-in
 
-In a browser, open `https://music.home.arpa/v1/sign-in`. The page of the login provider asks for the address and the
-password, then sends the browser back to Mélodie, signed in. There is no page at `/` yet, and the browser says that
-nothing is there; `https://music.home.arpa/v1/admin/jobs`, which only the `admin` can read, shows the jobs under way:
-most often none, `[]`.
+In a browser, open `https://music.home.arpa/` and choose "Sign in". The page of the login provider asks for the address and
+the password, then sends the browser back to Mélodie, signed in: the address is at the foot of the menu, with the sign-out.
+`https://music.home.arpa/v1/admin/jobs`, which only the `admin` can read, shows the jobs under way: most often none, `[]`.
 
 To let somebody else in, make their account at the login provider (`https://login.home.arpa/auth/v1/admin`), add their
 address to `ACCOUNTS`, after the first one, then `docker compose up -d --wait`. To cut somebody, take their address out and
@@ -161,9 +165,13 @@ run the same command: they are refused at the first request after this restart, 
 - A session of a browser lasts 7 days. Then, or after a sign-out, the browser goes through the provider again. Somebody
   disabled at the provider alone keeps an open session until then.
 
-On the way back, `401` means that this sign-in was too old or already used: open the address again. `503` means that the
-server cannot ask the provider, and `docker compose logs server` says why. `403` means that this person does not get in;
-the same command says the reason:
+When the way back is refused, a page says what to do. It does not say why, as anybody can see it:
+
+| The page | What happened |
+|---|---|
+| "This sign-in is no longer valid" (`401`) | it was too old or already used: sign in again |
+| "The sign-in does not answer" (`503`) | the server cannot ask the provider: `docker compose logs server` says why |
+| "This account does not get in here" (`403`) | this person does not get in: the same command says the reason, below |
 
 | `reason` | What it means |
 |---|---|
