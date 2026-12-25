@@ -66,8 +66,9 @@ done
 
 export COMPOSE_PROGRESS=quiet
 # `-v` and not `-x`: the lines as they are written, without what they generate.
+# With the strictest umask: what a container has to read, the page has to open.
 cd "$work"
-if ! bash -euvo pipefail steps.sh 2>&1 | tee "$work/output"; then
+if ! (umask 077 && bash -euvo pipefail steps.sh) 2>&1 | tee "$work/output"; then
   echo 'FAILED: a line of the page'
   if grep -q 'address already in use' "$work/output"; then
     sudo ss -Htanp 'sport = :443' | sed 's/^/FAILED: the port 443 is held: /'

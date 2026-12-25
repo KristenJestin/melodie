@@ -315,3 +315,50 @@ fn described(error: reqwest::Error) -> String {
     }
     said
 }
+
+/// Here and not in `tests/`: keys more than an hour old cannot be had from outside.
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    #[tokio::test]
+    async fn a_provider_that_hangs_does_not_hold_who_has_a_known_key() {
+        // Connections are accepted by the system, and nobody ever answers.
+        let silent = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let issuer = format!("https://{}/", silent.local_addr().unwrap());
+        let provider = Provider::new(Login {
+            origin: "https://music.example.test".to_owned(),
+            issuer: issuer.clone(),
+            client: "melodie".to_owned(),
+            authorities: None,
+            accounts: Vec::new(),
+        });
+        let key = json!({"kty": "oct", "kid": "invented-key", "k": "aW52ZW50ZWQ"});
+        *provider.known.write().unwrap() = Some(Arc::new(Known {
+            authorization: issuer.parse().unwrap(),
+            token: issuer,
+            keys: serde_json::from_value(json!({ "keys": [key] })).unwrap(),
+            client: Client::new(),
+            since: Instant::now() - 2 * FRESH,
+        }));
+        let wait = async || {
+            let begun = Instant::now();
+            assert!(provider.known(Some("invented-key")).await.is_ok());
+            begun.elapsed()
+        };
+        let short = Duration::from_secs(1);
+
+        let (asks, other) = tokio::join!(wait(), async {
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            wait().await
+        });
+        assert!(asks < PATIENCE + short, "who asks waited {asks:?}");
+        assert!(other < short, "another one waited {other:?}");
+        // Nor does it start again as soon as a wrong key may be asked about.
+        tokio::time::sleep(PAUSE + short).await;
+        let later = wait().await;
+        assert!(later < short, "a later one waited {later:?}");
+    }
+}

@@ -34,6 +34,7 @@ pub struct Provider {
     /// The folder that holds the certificate of its authority.
     pub authorities: TempDir,
     key: EncodingKey,
+    key_name: &'static str,
     /// A key it does not publish.
     stranger: EncodingKey,
     shared: Arc<Shared>,
@@ -41,7 +42,7 @@ pub struct Provider {
 
 struct Shared {
     issuer: String,
-    keys: Value,
+    keys: Mutex<Value>,
     /// What each code gives, once.
     grants: Mutex<HashMap<String, Grant>>,
 }
@@ -90,11 +91,9 @@ impl Provider {
             .unwrap();
 
         let key = signing_key();
-        let mut published = Jwk::from_encoding_key(&key, Algorithm::ES256).unwrap();
-        published.common.key_id = Some(KEY.to_owned());
         let shared = Arc::new(Shared {
             issuer: issuer.clone(),
-            keys: json!({ "keys": [published] }),
+            keys: Mutex::new(published(&key, KEY)),
             grants: Mutex::default(),
         });
         let routes = Router::new()
@@ -111,6 +110,7 @@ impl Provider {
             issuer,
             authorities,
             key,
+            key_name: KEY,
             stranger: signing_key(),
             shared,
         }
@@ -126,12 +126,22 @@ impl Provider {
 
     /// A token as this provider signs it. `typ`: `JWT` for an id token, `at+jwt` for an access token.
     pub fn sign(&self, typ: &str, claims: &Value) -> String {
-        sign(&self.key, typ, claims)
+        sign(&self.key, self.key_name, typ, claims)
+    }
+
+    /// Signs with another key from now on, which it does not publish yet.
+    pub fn change_key(&mut self) {
+        self.key = signing_key();
+        self.key_name = "invented-new-key";
+    }
+
+    pub fn publish_its_key(&self) {
+        *self.shared.keys.lock().unwrap() = published(&self.key, self.key_name);
     }
 
     /// The same, under the name of its key and with another one.
     pub fn sign_as_a_stranger(&self, typ: &str, claims: &Value) -> String {
-        sign(&self.stranger, typ, claims)
+        sign(&self.stranger, KEY, typ, claims)
     }
 
     /// The code the browser comes back with: it gives this id token, once, to who began with `challenge`.
@@ -164,10 +174,16 @@ fn signing_key() -> EncodingKey {
     EncodingKey::from_ec_der(&pair.serialize_der())
 }
 
-fn sign(key: &EncodingKey, typ: &str, claims: &Value) -> String {
+fn published(key: &EncodingKey, name: &str) -> Value {
+    let mut key = Jwk::from_encoding_key(key, Algorithm::ES256).unwrap();
+    key.common.key_id = Some(name.to_owned());
+    json!({ "keys": [key] })
+}
+
+fn sign(key: &EncodingKey, name: &str, typ: &str, claims: &Value) -> String {
     let mut header = Header::new(Algorithm::ES256);
     header.typ = Some(typ.to_owned());
-    header.kid = Some(KEY.to_owned());
+    header.kid = Some(name.to_owned());
     jsonwebtoken::encode(&header, claims, key).unwrap()
 }
 
@@ -182,7 +198,7 @@ async fn document(State(shared): State<Arc<Shared>>) -> Json<Value> {
 }
 
 async fn keys(State(shared): State<Arc<Shared>>) -> Json<Value> {
-    Json(shared.keys.clone())
+    Json(shared.keys.lock().unwrap().clone())
 }
 
 /// The exchange, as RFC 6749 and RFC 7636 want it.

@@ -608,6 +608,36 @@ async fn a_provider_whose_authority_is_not_trusted_is_not_asked() {
     server.end();
 }
 
+/// A key the server does not know is a wrong one only if the provider was asked about it. Until then the
+/// application has to try again, not to sign in again.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_new_key_is_not_refused_while_the_provider_cannot_be_asked() {
+    // The time the server leaves between two questions, and a little more.
+    let pause = Duration::from_millis(5500);
+    let mut server = Server::start().await;
+    server.lets_the_first_account_in();
+    let claims = server.provider.person("subject-1", FIRST);
+    server.provider.change_key();
+    let token = server.provider.sign("at+jwt", &claims);
+    let authority = server.provider.authorities.path().join("invented.crt");
+    let certificate = std::fs::read(&authority).unwrap();
+    std::fs::remove_file(&authority).unwrap();
+    assert_eq!(server.with_token(&token), 503, "asked a moment ago");
+    tokio::time::sleep(pause).await;
+    assert_eq!(server.with_token(&token), 503, "out of reach");
+    assert_eq!(server.refusals().await, [""; 0]);
+
+    // It answers again: it does not know this key, and then it does.
+    std::fs::write(&authority, certificate).unwrap();
+    tokio::time::sleep(pause).await;
+    assert_eq!(server.with_token(&token), 401);
+    server.refused_for("signature").await;
+    server.provider.publish_its_key();
+    tokio::time::sleep(pause).await;
+    assert_eq!(server.with_token(&token), 200);
+    server.end();
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn info_says_where_to_sign_in() {
     let mut server = Server::start().await;
