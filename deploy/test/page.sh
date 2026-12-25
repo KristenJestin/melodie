@@ -136,22 +136,5 @@ while read -r secret; do
 done < <(cat secrets/database-password && grep -oE '"[^"]{16,}"' secrets/rauthy.toml | tr -d '"')
 report 'no secret is in the logs' no "$leaked"
 
-tried() { sign_in | grep -E '^(back|signed in)' | sed "s/^/measure: $1: /" || true; }
-why() { docker compose logs server | grep -oE 'reason=.*' | sort | uniq -c | sed "s/^/measure: $1, in the log: /" || true; }
-echo '127.0.0.1 other.home.arpa' | sudo tee -a /etc/hosts
-sed -i 's/^LOGIN_HOST=.*/LOGIN_HOST=other.home.arpa/' .env
-docker compose up -d --wait
-tried 'another LOGIN_HOST'
-why 'another LOGIN_HOST'
-sed -i 's/^LOGIN_HOST=.*/LOGIN_HOST=login.home.arpa/' .env
-docker compose up -d --wait
-tried 'the first LOGIN_HOST again'
-docker compose exec -T database psql -U melodie -Atc "select 'measure: accounts ' || count(*) from accounts"
-docker compose down
-docker volume rm melodie_rauthy
-docker compose up -d --wait
-tried 'the volume rauthy lost'
-why 'the volume rauthy lost'
-
 docker compose down --volumes
 exit "$failed"
