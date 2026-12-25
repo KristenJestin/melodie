@@ -1,0 +1,50 @@
+# Temporary, for #270: the tests of the theme, 200 times on a loaded machine. Removed before the merge.
+name: theme-load
+
+on:
+  push:
+    branches: [fix/270-theme-test]
+
+jobs:
+  load:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        timeout-minutes: 5
+      - run: tools/install-build-libraries.sh
+        timeout-minutes: 15
+      - run: cargo test -p melodie-desktop --lib --locked --no-run
+        timeout-minutes: 20
+      - name: The tests of the theme, once, without load
+        timeout-minutes: 5
+        run: cargo test -p melodie-desktop --lib --locked theme::tests
+      - name: The tests of the theme, 200 times, under load
+        if: success() || failure()
+        timeout-minutes: 60
+        run: |
+          bin=$(cargo test -p melodie-desktop --lib --locked --no-run --message-format=json \
+            | jq -r 'select(.executable != null and .profile.test) | .executable')
+          test -x "$bin"
+          cd desktop/window
+          cpus=$(nproc)
+          for _ in $(seq $((cpus * 24))); do (while :; do :; done) & done
+          for i in $(seq 4); do
+            (while :; do dd if=/dev/zero of="$RUNNER_TEMP/load$i" bs=1M count=64 conv=fsync status=none; done) &
+          done
+          sleep 5
+          echo "$cpus processors, load $(cat /proc/loadavg)"
+          passed=0 failed=0
+          for i in $(seq 200); do
+            if "$bin" theme::tests > "$RUNNER_TEMP/out" 2>&1; then
+              passed=$((passed + 1))
+            else
+              failed=$((failed + 1))
+              echo "--- pass $i"
+              grep -A2 -E 'panicked at|^test .*FAILED' "$RUNNER_TEMP/out" || cat "$RUNNER_TEMP/out"
+            fi
+          done
+          grep '^test result' "$RUNNER_TEMP/out"
+          echo "load $(cat /proc/loadavg)"
+          echo "$passed passed, $failed failed, of 200"
+          kill $(jobs -p) || true
+          test "$passed" -eq 200
