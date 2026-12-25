@@ -27,6 +27,29 @@ test("nobody is signed in: the page offers the sign-in, and goes there", async (
   await expect(page).toHaveURL("/v1/sign-in")
 })
 
+test("the sign-in stays as it is while the server is asked again", async ({ page, server }) => {
+  server.state = "signed-out"
+  await page.goto("/")
+  const button = page.getByRole("button", { name: "Se connecter" })
+  await button.focus()
+  const before = server.asked.length
+  await server.becomes("silent")
+  await expect.poll(() => server.asked.length).toBeGreaterThan(before)
+  await expect(button).toBeFocused()
+})
+
+test("a sign-in stopped before the provider's page can be asked for again", async ({ page, server }) => {
+  server.state = "signed-out"
+  await page.route("**/v1/sign-in", () => {})
+  await page.clock.install()
+  await page.goto("/")
+  const button = page.getByRole("button", { name: "Se connecter" })
+  await button.click()
+  await expect(button).toHaveAttribute("data-pending", "")
+  await page.clock.runFor(11_000)
+  await expect(button).not.toHaveAttribute("data-pending")
+})
+
 test("the loading is said after 400 ms, and never before", async ({ page, server }) => {
   server.state = "silent"
   await page.clock.install()
