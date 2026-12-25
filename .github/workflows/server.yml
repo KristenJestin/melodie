@@ -1,5 +1,5 @@
 # The checks of `server/`, called by ci.yml. The tests start a PostgreSQL of their own, with the programs
-# the runner has (`initdb`, `postgres`): no service, no container.
+# the runner has (`initdb`, `postgres`): no service, no container. They make their music with ffmpeg.
 name: server
 
 on:
@@ -11,6 +11,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         timeout-minutes: 5
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
+        timeout-minutes: 10
       - run: rustup component add rustfmt clippy
         timeout-minutes: 5
       - run: cargo fmt -p melodie-server --check

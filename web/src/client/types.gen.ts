@@ -9,6 +9,48 @@ export type ClientOptions = {
  */
 export type Code = 'unauthorized' | 'not_allowed' | 'not_found' | 'cursor_expired' | 'history_changed' | 'device_offline' | 'transfer_failed' | 'client_too_old' | 'too_many_requests' | 'too_large' | 'read_only' | 'invalid' | 'unavailable' | 'internal';
 
+/**
+ * How many files gone are accepted: what `folder.gone` said. If more are gone by then, nothing is changed.
+ */
+export type Confirmed = {
+    gone: number;
+};
+
+export type Duplicate = {
+    /**
+     * From the music folder.
+     */
+    path: string;
+    track: string;
+};
+
+export type Duplicates = {
+    /**
+     * Files that are probably the same track. 500 groups at most, of 100 files at most.
+     */
+    groups: Array<Array<Duplicate>>;
+    total: number;
+};
+
+export type Folder = {
+    /**
+     * An `admin` accepted it.
+     */
+    confirmed: boolean;
+    /**
+     * Files gone, of how many known.
+     */
+    gone: number;
+    known: number;
+    /**
+     * In milliseconds since 1970.
+     */
+    since: number;
+    state: FolderState;
+};
+
+export type FolderState = 'absent' | 'empty' | 'incomplete';
+
 export type Info = {
     /**
      * The version of the protocol, `major.minor`.
@@ -60,6 +102,29 @@ export type Login = {
     issuer: string;
 };
 
+export type Missing = {
+    /**
+     * 500 at most.
+     */
+    files: Array<MissingFile>;
+    total: number;
+};
+
+export type MissingFile = {
+    /**
+     * From the music folder.
+     */
+    path: string;
+    /**
+     * In milliseconds since 1970.
+     */
+    since: number;
+    /**
+     * Null when it was never read.
+     */
+    track?: string | null;
+};
+
 /**
  * An error, as the server answers it.
  */
@@ -72,6 +137,18 @@ export type Problem = {
     title: string;
 };
 
+export type Problems = {
+    duplicates: Duplicates;
+    folder?: Folder | null;
+    missing: Missing;
+    unreadable: Unreadable;
+};
+
+/**
+ * Why a file was not read. The names are kept in the database.
+ */
+export type Reason = 'damaged' | 'too_large' | 'refused' | 'unsupported' | 'link' | 'folder';
+
 export type Role = 'admin' | 'listener';
 
 export type SignedIn = {
@@ -80,6 +157,22 @@ export type SignedIn = {
      */
     email: string;
     role: Role;
+};
+
+export type Unreadable = {
+    /**
+     * 500 at most.
+     */
+    files: Array<UnreadableFile>;
+    total: number;
+};
+
+export type UnreadableFile = {
+    /**
+     * From the music folder.
+     */
+    path: string;
+    reason: Reason;
 };
 
 export type HealthzData = {
@@ -204,6 +297,72 @@ export type RetryResponses = {
 };
 
 export type RetryResponse = RetryResponses[keyof RetryResponses];
+
+export type ProblemsData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/v1/admin/problems';
+};
+
+export type ProblemsResponses = {
+    /**
+     * The problems
+     */
+    200: Problems;
+};
+
+export type ProblemsResponse = ProblemsResponses[keyof ProblemsResponses];
+
+export type ScanData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/v1/admin/scan';
+};
+
+export type ScanErrors = {
+    /**
+     * No music folder is configured
+     */
+    404: Problem;
+};
+
+export type ScanError = ScanErrors[keyof ScanErrors];
+
+export type ScanResponses = {
+    /**
+     * It is asked for: follow it in the jobs
+     */
+    204: void;
+};
+
+export type ScanResponse = ScanResponses[keyof ScanResponses];
+
+export type ConfirmScanData = {
+    body: Confirmed;
+    path?: never;
+    query?: never;
+    url: '/v1/admin/scan/confirm';
+};
+
+export type ConfirmScanErrors = {
+    /**
+     * The folder is whole, or none is configured
+     */
+    404: Problem;
+};
+
+export type ConfirmScanError = ConfirmScanErrors[keyof ConfirmScanErrors];
+
+export type ConfirmScanResponses = {
+    /**
+     * The next scan accepts it
+     */
+    204: void;
+};
+
+export type ConfirmScanResponse = ConfirmScanResponses[keyof ConfirmScanResponses];
 
 export type InfoData = {
     body?: never;

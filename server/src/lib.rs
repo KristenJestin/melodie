@@ -80,6 +80,7 @@ impl Server {
             history: database::history(&database).await?,
             database,
             login: config.login.map(|login| Arc::new(Provider::new(login))),
+            music: config.music.map(Arc::new),
         };
         let listener = TcpListener::bind(config.listen)
             .await

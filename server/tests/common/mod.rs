@@ -1,6 +1,7 @@
 //! What the tests of the server share. Each test file uses a part of it.
 #![allow(dead_code)]
 
+pub mod music;
 pub mod postgres;
 pub mod program;
 pub mod provider;
@@ -54,6 +55,7 @@ pub fn server(part: Part, sign_in: Arc<dyn SignIn>) -> Router {
             .connect_lazy_with(PgConnectOptions::new_without_pgpass().socket("/nowhere")),
         history: Uuid::nil(),
         login: None,
+        music: None,
     };
     let mut parts = parts::all();
     parts.push(part);

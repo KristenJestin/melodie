@@ -140,7 +140,7 @@ and audited; any standard provider is accepted). `melodie-server` stores no pass
 | `GET /v1/account` | who is signed in: `{email, role}`, `role` being `admin` or `listener` |
 | `GET /v1/devices`, `PATCH`, `DELETE /v1/devices/{id}` | the devices; rename one; revoke one |
 | `GET /v1/export` | everything that belongs to the person: likes, ratings, playlists, plays, tags, notes, in documented JSON |
-| `GET /v1/problems` | missing files, unreadable files, probable duplicates, failed jobs |
+| `GET /v1/admin/problems`, `POST /v1/admin/scan/confirm` | the state of the music folder, the missing and unreadable files, the probable duplicates; accept that files are gone. See "The scan" |
 | `GET /v1/changes?since=<cursor>` | a page of what was added, changed or removed: tracks, albums, artists, playlists, likes, ratings, plays, and the next cursor. No cursor: everything. An expired cursor: 410, start again |
 | `GET /v1/tracks/{id}/audio?quality=original` | the audio, with `Range`. `quality`: `original`; `opus-128` comes with step 2 |
 | `GET /v1/covers/{id}?size=600` | the cover |
@@ -185,8 +185,8 @@ behind it.
   watching, which is not guaranteed on every file system. A failed scan keeps the previous
   library.
 - **A scan is cheap when nothing changed**: it lists the files and compares size and date with the
-  last scan; only new or changed files are opened. Folders starting with a dot are ignored (Music
-  Manager prepares its files in one, then moves them in place at once).
+  last scan; only new or changed files are opened. Folders starting with one dot are ignored (Music
+  Manager prepares its files in one, then moves them in place at once); `...And Then` is a title and is read.
 - **A track keeps its id when its file is renamed, moved or retagged.** Otherwise a retag would empty
   the playlists.
   - Same path: same track, unless both the audio hash and the MusicBrainz ids differ, which makes it
@@ -212,6 +212,36 @@ behind it.
 
 Navidrome may keep running beside it on the same folder, for other applications. The two do not
 talk: a like or a playlist edit made in one does not reach the other.
+
+### The scan
+
+- **What is read**: `flac`, `mp3`, `m4a`, `aac`, `ogg`, `oga`, `opus`, `wav`, `aif`, `aiff`, `wv`. Other music (`ape`, `dsf`,
+  `wma`…) is listed as `unsupported`; the rest is ignored.
+- **Links are not followed.** What a link leads to inside the folder is read at its own place; one that leaves the folder,
+  or leads nowhere, is listed.
+- **An unreadable file** is listed with its reason: `damaged`, `too_large`, `refused`, `unsupported`, `link`, or `folder`, one
+  that cannot be listed, whose files are not taken for gone. A file that read badly is opened again once it changes. One
+  the system refused is tried at each scan: its rights can change without it.
+- **No file can stop the server.** The tags are read by a process of its own, the same program, that serves one file after
+  the other within 512 MB of memory and 10 s of computing for a file. One that passes them, or kills this process, is
+  `too_large`, and is read again only once it changes. It is `refused`, and tried again at each scan, when the disk does not
+  give it in 30 s, or when the system kills this process, which it does when the memory of the machine is missing.
+- **Every tag is kept**, known or not, within limits: 64 KB for a value, 256 KB and 1,000 tags for a file, 500 characters
+  for a name or a title. Of what is not text, only the name is kept. The name is the one the file gives, except the old ones
+  that became others: the frames of ID3v2.2 and 2.3 are under their name of ID3v2.4 (`TYER`, `TDAT` and `TIME` make one
+  `TDRC`), and the `gnre` of MP4 is `©gen`.
+- **FLAC in an Ogg file is not read**, nor is Speex: `unsupported`.
+- **People are credited one by one, without guessing**: the values of `ARTISTS` if the file has them, else each value of
+  `ARTIST`, cut at `;` alone. `/`, `&` and `feat.` are also in names. Their MusicBrainz ids are used when there are as many
+  as names.
+- **The 20 %** is of the files known and not already missing. When they are gone, the folder is `incomplete`; it can also
+  be `absent` or `empty`. The scans then change nothing at all, new files included, until it is over or an `admin` confirms
+  the number of files gone. If more are gone by then, it has to be confirmed again.
+- **A disk that fails is not music that is gone.** When the folder gives nothing that can be read, or goes away during the
+  scan, it is `absent`. Files in a folder that cannot be listed are not counted as gone, and an alert is not over while some
+  are: `incomplete`, even with 0 file gone. That folder is among the unreadable ones, and an `admin` who confirms goes on
+  without it: its files are kept as they were.
+- **Probable duplicates**: the same MusicBrainz release-track id, else the same title, artist, album, disc and number.
 
 ### Reading the audio on a device
 
@@ -642,6 +672,7 @@ How to install it is in [server-install.md](server-install.md).
 | `MELODIE_DATABASE_URL` | the PostgreSQL database, `postgres://user@host/name`. Its parameters are `host`, `port`, `user`, `dbname` and `sslmode`, any other is refused, a password too. The connection is never encrypted: the database is on the same machine or a network of its own | the server does not start |
 | `MELODIE_DATABASE_PASSWORD_FILE` | the file that holds the password of the database | no password is given |
 | `MELODIE_LISTEN` | the address and the port to listen on, in plain HTTP, behind the reverse proxy | `127.0.0.1:8080`; in the image, `0.0.0.0:8080` |
+| `MELODIE_MUSIC` | the whole path of the music folder, only ever read. It may be absent at the start: the scan says so | nothing is scanned |
 | `MELODIE_LOG` | `error`, `warn`, `info`, `debug` or `trace`, for the server's own lines; its libraries stay at `warn` | `info` |
 | `MELODIE_PUBLIC_URL` | the `https://` address people open this server at | nobody signs in |
 | `MELODIE_LOGIN_ISSUER` | the `https://` address of the login provider, to the letter as its tokens name it (Rauthy: with the final `/`) | nobody signs in |
@@ -656,7 +687,7 @@ win over the address without a word.
 
 ### Tables
 
-`server` (one row: `history`), `melodie_migrations`; the schema `apalis` (the queue, with its own migrations), `job_notes`; `accounts`, `sign_ins`, `sign_ins_begun`, `devices`, `sessions`; `files`, `tracks`, `albums`, `artists`, `credits`, `raw_tags`, `covers`;
+`server` (one row: `history`), `melodie_migrations`; the schema `apalis` (the queue, with its own migrations), `job_notes`; `accounts`, `sign_ins`, `sign_ins_begun`, `devices`, `sessions`; `files`, `tracks`, `albums`, `artists`, `credits`, `raw_tags`, `left_out`, `folder_alerts`, `scan` (one row), `covers`;
 `waveforms`, `genres`, `genre_parents`, `genre_forms`; `mixes`, `mix_rows`, `neighbours`;
 `playlists`, `playlist_rows`, `likes`, `ratings`, `plays`, `images`; `operations`, `changes`; `settings`, `log`, `audit`, `backups`. Each personal
 table carries the account from the first day, even with a single one.

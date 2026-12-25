@@ -34,6 +34,7 @@ async fn start(database: &Database, part: Part) -> Result<Server, Error> {
             collector: None,
         },
         login: None,
+        music: None,
     };
     let mut parts = parts::all();
     parts.push(part);
@@ -154,6 +155,7 @@ fn a_wrong_or_missing_variable_stops_the_start_and_is_named_without_its_value() 
         ("MELODIE_DATABASE_PASSWORD_FILE", Some(empty)),
         ("MELODIE_LISTEN", Some("invented:80")),
         ("MELODIE_LOG", Some("invented")),
+        ("MELODIE_MUSIC", Some("invented/music")),
         ("OTEL_EXPORTER_OTLP_ENDPOINT", Some("invented")),
         (
             "OTEL_EXPORTER_OTLP_ENDPOINT",

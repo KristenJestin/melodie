@@ -27,6 +27,7 @@ fn server(files: pages::Files) -> Router {
             .connect_lazy_with(PgConnectOptions::new_without_pgpass().socket("/nowhere")),
         history: Uuid::nil(),
         login: None,
+        music: None,
     };
     router_with(app, parts::all(), Arc::new(sign_in::Accounts), files)
 }

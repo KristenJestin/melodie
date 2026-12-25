@@ -2,6 +2,7 @@ use std::process::ExitCode;
 use std::sync::Arc;
 
 use melodie_server::config::Config;
+use melodie_server::parts::library::reader;
 use melodie_server::parts::{self, sign_in};
 use melodie_server::telemetry::Telemetry;
 use melodie_server::{Error, Server};
@@ -9,6 +10,12 @@ use tokio::runtime::Runtime;
 use tokio::signal::unix::{SignalKind, signal};
 
 fn main() -> ExitCode {
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|it| it == reader::ARGUMENT)
+    {
+        return reader::serve();
+    }
     let config = match Config::read(|name| std::env::var_os(name)) {
         Ok(config) => config,
         Err(wrong) => {

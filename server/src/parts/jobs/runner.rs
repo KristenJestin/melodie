@@ -55,8 +55,7 @@ impl Runner {
             .connect_lazy_with(options.application_name("melodie-server jobs"));
         let app = App {
             database: database.clone(),
-            history: app.history,
-            login: app.login.clone(),
+            ..app.clone()
         };
         let mut known = HashMap::new();
         for kind in kinds {

@@ -13,6 +13,8 @@ use sqlx::migrate::Migration;
 use utoipa_axum::router::OpenApiRouter;
 use uuid::Uuid;
 
+use crate::config::Music;
+
 /// What every handler can ask for, with `State<App>`.
 #[derive(Debug, Clone)]
 pub struct App {
@@ -21,6 +23,8 @@ pub struct App {
     pub history: Uuid,
     /// `None` while no login provider is configured: nobody signs in.
     pub login: Option<Arc<sign_in::Provider>>,
+    /// The music folder. `None` while none is configured: there is nothing to scan.
+    pub music: Option<Arc<Music>>,
 }
 
 #[derive(Default)]

@@ -229,3 +229,15 @@ pub async fn push<J: Job>(connection: &mut PgConnection, job: &J) -> Result<Uuid
     let job = serde_json::to_value(job).map_err(|error| sqlx::Error::Encode(Box::new(error)))?;
     Kind::of::<J>().push(connection, job).await
 }
+
+/// Whether this job still waits or runs. One that waits for its next try has it now.
+pub async fn hurry(connection: &mut PgConnection, id: Uuid) -> Result<bool, sqlx::Error> {
+    let present = sqlx::query(
+        "update apalis.jobs set run_at = least(run_at, now())
+         where id = $1 and status not in ('Done', 'Killed')",
+    )
+    .bind(Ulid(id.as_u128()).to_string())
+    .execute(connection)
+    .await?;
+    Ok(present.rows_affected() > 0)
+}
