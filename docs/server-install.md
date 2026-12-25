@@ -205,6 +205,8 @@ own, put its certificate, ending in `.crt` or `.pem`, in the folder `authorities
 
 - **Update**: `docker compose pull`, then `docker compose up -d --wait`. The database is brought up to date at the start; a
   server older than its database refuses to start.
+- **Take `compose.yml` again too** (step 1), before these two commands: it also says how the applications come back from
+  the login page. The login provider reads it at each start; your `.env` and your secrets stay as they are.
 - **The volume `cache` can be deleted at any time.** The volumes `database` and `rauthy` cannot: they hold what
   nothing can compute again. `docker compose down --volumes` deletes them all.
 - Between the server and its database, the connection is not encrypted: they are alone on a network of their own, inside

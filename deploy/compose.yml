@@ -85,6 +85,8 @@ services:
         192.168.0.0/16
       RP_ID: ${LOGIN_HOST}
       RP_ORIGIN: https://${LOGIN_HOST}:443
+      # The application of a computer comes back to a port of its own, never the same (RFC 8252, 7.3).
+      RFC_8252_ENABLE: "true"
       # Mélodie, as Rauthy knows it, written again at each start.
       BOOTSTRAP_DIR: /bootstrap
       BOOTSTRAP_RECONCILE: "true"
@@ -149,15 +151,20 @@ volumes:
   rauthy:
 
 configs:
-  # A public client: it has no secret, and Rauthy asks it for PKCE.
+  # A public client: it has no secret, and Rauthy asks it for PKCE. It comes back to the web pages, to the
+  # application of a computer, or to the one of a phone.
   clients:
     content: |
       [{
         "id": "melodie",
         "name": "Melodie",
-        "redirect_uris": ["https://${MELODIE_HOST}/v1/sign-in/return"],
+        "redirect_uris": [
+          "https://${MELODIE_HOST}/v1/sign-in/return",
+          "http://127.0.0.1/sign-in/return",
+          "io.github.kristenjestin.melodie:/sign-in/return"
+        ],
         "enabled": true,
-        "flows_enabled": ["authorization_code"],
+        "flows_enabled": ["authorization_code", "refresh_token"],
         "access_token_alg": "EdDSA",
         "id_token_alg": "EdDSA",
         "auth_code_lifetime": 60,
