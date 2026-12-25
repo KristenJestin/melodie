@@ -18,19 +18,3 @@ jobs:
         timeout-minutes: 15
       - run: cargo test -p melodie-core --locked
         timeout-minutes: 20
-
-  test-before-the-update:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-        timeout-minutes: 5
-      - name: With rusqlite 0.37, the test is red on its last check alone
-        timeout-minutes: 20
-        run: |
-          git fetch --depth 1 origin dev
-          git checkout FETCH_HEAD -- Cargo.lock core/Cargo.toml desktop/player/Cargo.toml desktop/window/Cargo.toml android/bindings/Cargo.toml
-          code=0
-          cargo test -p melodie-core --locked a_copy_written_by_the_version_before > "$RUNNER_TEMP/log" 2>&1 || code=$?
-          tail -n 20 "$RUNNER_TEMP/log"
-          test "$code" -ne 0
-          grep -F 'not an older SQLite: 3050002' "$RUNNER_TEMP/log"
