@@ -96,14 +96,19 @@ pub fn recognise(arrivals: &[Arrival], candidates: &[Candidate]) -> Vec<Verdict>
             same_sound,
             known.ids.agree(&arrival.ids.unwrap_or_default()),
         ) {
-            (Some(true), _) | (_, Some(true)) | (None, None) => {
+            (_, Some(false)) if same_sound != Some(true) => {}
+            // It may be one that is gone. If not, no id says that it is another.
+            (Some(false) | None, None) if arrival.sound().is_some() => unsure.push((at, here)),
+            _ => {
                 verdicts[at] = Some(Verdict::Is(here));
                 free[here] = false;
             }
-            (_, Some(false)) => {}
-            // It may be one that is gone. If not, no id says that it is another.
-            (Some(false), None) => unsure.push((at, here)),
         }
+    }
+
+    let mut is_unsure = vec![false; arrivals.len()];
+    for (at, _) in &unsure {
+        is_unsure[*at] = true;
     }
 
     // Elsewhere: both the same, else the same place on a release, else the same sound.
@@ -115,7 +120,9 @@ pub fn recognise(arrivals: &[Arrival], candidates: &[Candidate]) -> Vec<Verdict>
         };
         let mut alike: HashMap<_, (Vec<usize>, Vec<usize>)> = HashMap::new();
         for (at, arrival) in arrivals.iter().enumerate() {
+            // Only its sound takes a file away from a known path that no id contradicts.
             if verdicts[at].is_none()
+                && (by_sound || !is_unsure[at])
                 && let Some(key) = key(arrival.ids.unwrap_or_default(), arrival.sound())
             {
                 alike.entry(key).or_default().0.push(at);
@@ -515,6 +522,23 @@ mod tests {
         assert_eq!(
             recognise(&arrivals, &candidates),
             [Verdict::New, Verdict::Is(0)]
+        );
+    }
+
+    #[test]
+    fn an_id_alone_takes_nothing_away_from_a_known_path() {
+        let none = ids(0, 0);
+        let candidates = [gone(1, ids(1, 1), "a"), gone(2, none, "b")];
+        let arrivals = [found(1, none, "c"), found(2, ids(1, 1), "d")];
+        assert_eq!(
+            recognise(&arrivals, &candidates),
+            [Verdict::Is(0), Verdict::Is(1)]
+        );
+        // Its sound does, even when the one that was there was never hashed.
+        let candidates = [gone(1, none, "a"), gone(2, none, "")];
+        assert_eq!(
+            recognise(&[found(2, none, "a")], &candidates),
+            [Verdict::Is(0)]
         );
     }
 
