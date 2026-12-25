@@ -56,9 +56,9 @@ pub fn part() -> Part {
                 include_str!("migrations/20261225100000_accounts.sql"),
             ),
             migration(
-                20261225140000,
+                20261225200000,
                 "devices",
-                include_str!("migrations/20261225140000_devices.sql"),
+                include_str!("migrations/20261225200000_devices.sql"),
             ),
         ],
         // Anybody can begin a sign-in: what nobody came back from does not pile up for a day.
