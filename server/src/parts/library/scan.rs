@@ -250,7 +250,7 @@ impl Plan {
     /// Says which files moved, checks that the folder is whole without them, and only then changes something.
     /// `false`: this pass may not.
     async fn begin(&mut self, database: &PgPool) -> Result<bool, sqlx::Error> {
-        let recognising = !self.candidates.is_empty();
+        let recognising = !self.arrivals.is_empty() || !self.candidates.is_empty();
         // The disk may have gone away while the arrivals were read.
         if recognising && self.went_away(database).await? {
             return Ok(false);

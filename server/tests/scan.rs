@@ -2140,22 +2140,11 @@ async fn the_gains_and_the_cover_of_a_sound_do_not_change_its_hash() {
     music.sounding("one.flac", 1, &[("TITLE", "One"), gain("-6.50 dB")]);
     music.sounding("two.flac", 2, &[("TITLE", "Two"), gain("-6.50 dB")]);
     music.sounding("again.flac", 1, &[("TITLE", "One"), gain("-3.25 dB")]);
-    let cover = [
-        "-f",
-        "lavfi",
-        "-i",
-        "color=red:size=64x64",
-        "-map",
-        "0",
-        "-map",
-        "1",
-        "-frames:v",
-        "1",
-        "-c:v",
-        "mjpeg",
-        "-disposition:v",
-        "attached_pic",
-    ];
+    // One image by its duration: a limit of images would cut the sound too.
+    let cover: Vec<&str> = "-f lavfi -i color=red:size=64x64:rate=25:duration=0.04 -map 0 -map 1 \
+         -c:v mjpeg -disposition:v attached_pic"
+        .split(' ')
+        .collect();
     for format in ["flac", "mp3", "m4a"] {
         ffmpeg(&music.path(format!("bare.{format}")), &[]);
         ffmpeg(&music.path(format!("cover.{format}")), &cover);
