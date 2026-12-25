@@ -212,7 +212,7 @@ behind it.
   listen (table `scrobbles`, since December 2025): they become plays; older ones are only a count. What it cannot
   match is listed, never dropped in silence.
 - Lyrics are read from the file or from a `.lrc` beside it. Tags are read with `lofty`. The audio hash is the one of
-  the packets, without the tags (`ffmpeg -c copy -f streamhash`).
+  the packets, without the tags (`ffmpeg -c copy -f hash`).
 
 Navidrome may keep running beside it on the same folder, for other applications. The two do not
 talk: a like or a playlist edit made in one does not reach the other.
@@ -244,14 +244,22 @@ talk: a like or a playlist edit made in one does not reach the other.
 - **MusicBrainz ids that are absent, on one side or on both, do not differ**: a known path is strong evidence, and a file is
   more often replaced by a better copy than by another song. The limit: an unrelated song written over the same name, without
   ids, inherits the likes and plays. Ids that have one in common, recording or release track, do not differ either.
+- **At a known path, ids that differ make another track when the sounds cannot be compared**: the file changed before its
+  hash was computed, or its sound cannot be hashed. A file whose ids are corrected then becomes a new track.
+- **A sound refused for the moment decides nothing.** When it would tell which track a new or changed file is, the file waits
+  for the next scan, listed as `refused`; the others do not wait for it. After 10 sounds refused, a scan
+  tries no other: the files that need theirs wait too. The next one begins with those that were not waiting.
+- **A file still at its path is never found elsewhere**, even when it changed and cannot be read this time.
 - **One exception at a known path**: without ids to compare, when the new sound is the one of exactly one known file that is
   gone or whose path has another sound, it is that track, moved. The track that was at this path is then missing, unless it
   is recognised elsewhere.
 - **The audio hash** is computed by the scan for a changed file, and for a new one that its id does not tell; else by a
   `heavy` job after the scan. `ffmpeg` takes the packets as they are, in a process of its own: 1 GB of memory, 60 s of
-  computing for a file, and nothing else to read than this file. One that passes them is `too_large`, one without any sound is
-  `damaged`: its track is there all the same. A tag at the end of a FLAC, which this format does not have, changes its hash.
-- **The 20 %** is of the files known and not already missing. A file recognised at another path is not gone. When they are gone, the folder is `incomplete`; it can also
+  computing for a file, and nothing else to read than this file. One that takes longer is `too_large`; one that takes more
+  memory, is cut or has no sound is `damaged`, as `ffmpeg` does not say which. Its track is there all the same. A disk that
+  fails gives no hash. A tag at the end of a FLAC, which this format does not have, changes its hash.
+- **The 20 %** is of the files known and not already missing. A file recognised at another path is not gone. One whose path
+  has another file, and that is recognised nowhere, is. When they are gone, the folder is `incomplete`; it can also
   be `absent` or `empty`. The scans then change nothing at all, new files included, until it is over or an `admin` confirms
   the number of files gone. If more are gone by then, it has to be confirmed again.
 - **A disk that fails is not music that is gone.** When the folder gives nothing that can be read, or goes away during the
@@ -704,7 +712,7 @@ win over the address without a word.
 
 ### Tables
 
-`server` (one row: `history`), `melodie_migrations`; the schema `apalis` (the queue, with its own migrations), `job_notes`; `accounts`, `sign_ins`, `sign_ins_begun`, `devices`, `sessions`; `files`, `tracks`, `albums`, `artists`, `credits`, `raw_tags`, `left_out`, `folder_alerts`, `scan` (one row), `covers`;
+`server` (one row: `history`), `melodie_migrations`; the schema `apalis` (the queue, with its own migrations), `job_notes`; `accounts`, `sign_ins`, `sign_ins_begun`, `devices`, `sessions`; `files`, `tracks`, `albums`, `artists`, `credits`, `raw_tags`, `left_out`, `arrivals`, `undecided`, `folder_alerts`, `scan` (one row), `covers`;
 `waveforms`, `genres`, `genre_parents`, `genre_forms`; `mixes`, `mix_rows`, `neighbours`;
 `playlists`, `playlist_rows`, `likes`, `ratings`, `plays`, `images`; `operations`, `changes`; `settings`, `log`, `audit`, `backups`. Each personal
 table carries the account from the first day, even with a single one.

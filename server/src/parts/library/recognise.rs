@@ -50,11 +50,18 @@ pub struct Arrival {
     pub ids: Option<Ids>,
     /// `None` until its sound is, which is not always needed.
     pub hash: Option<Result<String, Reason>>,
+    /// Whether it changed since the folder was listed. Its sound is then said `Refused`.
+    pub changed: bool,
 }
 
 impl Arrival {
     fn sound(&self) -> Option<&str> {
         self.hash.as_ref()?.as_deref().ok()
+    }
+
+    /// Whether its sound is not known today, and may be tomorrow.
+    fn is_refused(&self) -> bool {
+        matches!(self.hash, Some(Err(Reason::Refused)))
     }
 }
 
@@ -73,6 +80,8 @@ pub enum Verdict {
     New,
     /// New, as it could be any of these.
     Undecided(Vec<usize>),
+    /// Its sound would tell, and is refused today. Nothing is written of it: the next scan sees it again.
+    Waits,
 }
 
 /// The verdict on each arrival. A candidate is given once at most.
@@ -85,17 +94,32 @@ pub fn recognise(arrivals: &[Arrival], candidates: &[Candidate]) -> Vec<Verdict>
 
     // At the same path, it is the same unless both its sound and its ids are others.
     let mut unsure = Vec::new();
+    let hashed = candidates.iter().filter(|it| it.hash.is_some()).count();
     for (at, arrival) in arrivals.iter().enumerate() {
-        let Some(here) = arrival.here.and_then(|id| places.get(&id).copied()) else {
+        let here = arrival.here.and_then(|id| places.get(&id).copied());
+        if arrival.changed {
+            // Its ids may be those of what it was.
+            verdicts[at] = Some(Verdict::Waits);
+            if let Some(here) = here {
+                free[here] = false;
+            }
+            continue;
+        }
+        let Some(here) = here else {
             continue;
         };
         let known = &candidates[here];
         let sound = known.hash.as_deref().zip(arrival.sound());
         let same_sound = sound.map(|(one, other)| one == other);
-        match (
-            same_sound,
-            known.ids.agree(&arrival.ids.unwrap_or_default()),
-        ) {
+        let same_ids = known.ids.agree(&arrival.ids.unwrap_or_default());
+        // Without ids that differ, only the sound of another file can say something.
+        let itself = same_ids.is_none() && known.hash.is_some();
+        if arrival.is_refused() && same_ids != Some(true) && hashed > usize::from(itself) {
+            verdicts[at] = Some(Verdict::Waits);
+            free[here] = false;
+            continue;
+        }
+        match (same_sound, same_ids) {
             (_, Some(false)) if same_sound != Some(true) => {}
             // It may be one that is gone. If not, no id says that it is another.
             (Some(false) | None, None) if arrival.sound().is_some() => unsure.push((at, here)),
@@ -110,6 +134,9 @@ pub fn recognise(arrivals: &[Arrival], candidates: &[Candidate]) -> Vec<Verdict>
     for (at, _) in &unsure {
         is_unsure[*at] = true;
     }
+
+    let sounds_to_compare =
+        (candidates.iter().zip(&free)).any(|(it, free)| *free && it.hash.is_some());
 
     // Elsewhere: both the same, else the same place on a release, else the same sound.
     for (by_id, by_sound) in [(true, true), (true, false), (false, true)] {
@@ -144,7 +171,11 @@ pub fn recognise(arrivals: &[Arrival], candidates: &[Candidate]) -> Vec<Verdict>
                 }
                 _ => {
                     for at in &arrived {
-                        verdicts[*at] = Some(Verdict::Undecided(gone.clone()));
+                        verdicts[*at] = Some(if arrivals[*at].is_refused() && sounds_to_compare {
+                            Verdict::Waits
+                        } else {
+                            Verdict::Undecided(gone.clone())
+                        });
                     }
                 }
             }
@@ -160,8 +191,13 @@ pub fn recognise(arrivals: &[Arrival], candidates: &[Candidate]) -> Vec<Verdict>
             verdicts[at] = Some(Verdict::Is(here));
         }
     }
-    let verdicts = verdicts.into_iter();
-    verdicts.map(|it| it.unwrap_or(Verdict::New)).collect()
+    let verdicts = verdicts.into_iter().zip(arrivals);
+    let verdicts = verdicts.map(|(verdict, arrival)| match verdict {
+        Some(verdict) => verdict,
+        None if arrival.is_refused() && sounds_to_compare => Verdict::Waits,
+        None => Verdict::New,
+    });
+    verdicts.collect()
 }
 
 /// Those whose sound is needed: their ids say nothing sure, and there is a sound to compare with.
@@ -321,6 +357,9 @@ pub async fn settle(
     let mut new = Vec::new();
     let mut undecided: (Vec<Uuid>, Vec<Uuid>) = Default::default();
     for (arrival, verdict) in arrivals.iter().zip(verdicts) {
+        if *verdict == Verdict::Waits {
+            continue;
+        }
         away.extend(arrival.here);
         let mut kept = Kept::of(arrival);
         if let Verdict::Is(at) = verdict {
@@ -357,17 +396,18 @@ pub async fn settle(
     .bind(away)
     .execute(&mut *change)
     .await?;
-    // `method = 0`: its tags are to read. A hash that was not needed is still good for a file that is as it was.
+    // `method = 0`: its tags are to read. A hash that was not needed is still good for a file that is as it was. Not
+    // for one that changed and could not be read: its size and its date are the new ones, and its hash the old one.
     sqlx::query(
         "update files set
              path = new.path, size = new.size, modified = new.modified, method = 0, problem = null,
              missing_since = null, identified = true, replaced = false,
              audio_hash = case when new.hash_method is not null then new.audio_hash
-                 when (files.size, files.modified) = (new.size, new.modified) then files.audio_hash end,
+                 when identified and (files.size, files.modified) = (new.size, new.modified) then files.audio_hash end,
              hash_method = case when new.hash_method is not null then new.hash_method
-                 when (files.size, files.modified) = (new.size, new.modified) then files.hash_method end,
+                 when identified and (files.size, files.modified) = (new.size, new.modified) then files.hash_method end,
              hash_problem = case when new.hash_method is not null then new.hash_problem
-                 when (files.size, files.modified) = (new.size, new.modified) then files.hash_problem end
+                 when identified and (files.size, files.modified) = (new.size, new.modified) then files.hash_problem end
          from jsonb_to_recordset($1::jsonb) as new (
              id uuid, path bytea, size bigint, modified bigint, audio_hash text, hash_method integer,
              hash_problem text
@@ -388,6 +428,12 @@ pub async fn settle(
     .bind(json(&new)?)
     .execute(&mut *change)
     .await?;
+    // What is said of them now, in the place of what was before.
+    let judged: Vec<Uuid> = known.iter().filter_map(|it| it.id).collect();
+    sqlx::query("delete from undecided where file = any($1)")
+        .bind(judged)
+        .execute(&mut *change)
+        .await?;
     sqlx::query("insert into undecided select * from unnest($1::uuid[], $2::uuid[])")
         .bind(undecided.0)
         .bind(undecided.1)
@@ -436,7 +482,61 @@ mod tests {
             empty: None,
             ids: Some(ids),
             hash: (!hash.is_empty()).then(|| Ok(hash.to_owned())),
+            changed: false,
         }
+    }
+
+    /// The same, when its sound is refused.
+    fn refused(here: u128, ids: Ids) -> Arrival {
+        Arrival {
+            hash: Some(Err(Reason::Refused)),
+            ..found(here, ids, "")
+        }
+    }
+
+    #[test]
+    fn what_a_refused_sound_would_tell_waits_for_it() {
+        let none = ids(0, 0);
+        let candidates = [gone(1, ids(1, 1), "a"), gone(2, none, "b")];
+        for (arrival, expected) in [
+            // It could be the second, moved; or the same as before, with other ids.
+            (refused(0, none), Verdict::Waits),
+            (refused(1, none), Verdict::Waits),
+            (refused(1, ids(2, 2)), Verdict::Waits),
+            // An id is enough.
+            (refused(1, ids(1, 1)), Verdict::Is(0)),
+            (refused(0, ids(1, 1)), Verdict::Is(0)),
+        ] {
+            let said = format!("{arrival:?}");
+            assert_eq!(recognise(&[arrival], &candidates), [expected], "{said}");
+        }
+        // It was written while it was read: not even its ids say something.
+        let changed = Arrival {
+            changed: true,
+            ..refused(0, ids(1, 1))
+        };
+        assert_eq!(recognise(&[changed], &candidates), [Verdict::Waits]);
+        // There is nothing to compare it with.
+        let candidates = [gone(1, none, "a")];
+        assert_eq!(
+            recognise(&[refused(1, none)], &candidates),
+            [Verdict::Is(0)]
+        );
+        assert_eq!(
+            recognise(&[refused(0, none)], &[gone(1, none, "")]),
+            [Verdict::New]
+        );
+        // The others do not wait, and none gets the id of what waits.
+        let candidates = [gone(1, ids(1, 1), "a"), gone(2, none, "b")];
+        let arrivals = [
+            refused(1, ids(2, 2)),
+            found(0, none, "a"),
+            found(0, none, "b"),
+        ];
+        assert_eq!(
+            recognise(&arrivals, &candidates),
+            [Verdict::Waits, Verdict::New, Verdict::Is(1)]
+        );
     }
 
     #[test]

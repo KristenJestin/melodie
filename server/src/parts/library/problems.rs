@@ -21,12 +21,14 @@ const MOST: i64 = 500;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum Reason {
-    /// What it holds is not what its name says, or is broken. Read again once it changes.
+    /// What it holds is not what its name says, or is broken. A sound that takes more memory than what is accepted
+    /// too: `ffmpeg` does not say which. Read again once it changes.
     Damaged,
-    /// Reading its tags or its sound takes more memory or more time than what is accepted. Read again once it
-    /// changes.
+    /// Reading its tags takes more memory or more time than what is accepted, or its sound more time. Read again
+    /// once it changes.
     TooLarge,
-    /// The system does not give it: its rights, the disk, or no memory left. Tried again at each scan.
+    /// The system does not give it: its rights, the disk, or no memory left. Tried again at each scan. A new or
+    /// changed file whose sound is needed to know which track it is waits until then.
     Refused,
     /// Music of a format that is not read.
     Unsupported,
@@ -248,6 +250,7 @@ async fn unreadable(app: &App) -> Result<Unreadable, sqlx::Error> {
          from (
              select path, coalesce(problem, hash_problem) as reason
              from files where coalesce(problem, hash_problem) is not null and missing_since is null
+                 and not exists (select from left_out where left_out.path = files.path)
              union all
              select path, reason from left_out
          ) unreadable

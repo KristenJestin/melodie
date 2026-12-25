@@ -28,6 +28,8 @@ use crate::parts::jobs::{self, Batch, Failure, Job, Queue};
 const AT_ONCE: usize = 200;
 const SLICE: Duration = Duration::from_secs(3);
 const LARGEST_BATCH: usize = 16 << 20;
+/// The most sounds refused in a pass: each can hold it for 30 s. The others that need theirs wait for the next one.
+const MOST_REFUSED: usize = 10;
 
 #[derive(Default, Serialize, Deserialize)]
 pub struct Scan {
@@ -66,8 +68,16 @@ struct Plan {
     candidates: Vec<Candidate>,
     /// Those of the arrivals whose sound is needed, in their order. `None` until all their tags are read.
     to_hash: Option<Vec<usize>>,
+    /// How many sounds were refused.
+    refused: usize,
+    /// The files known at the path of an arrival that could not be read: they are still there, and no other is them.
+    held: Vec<Uuid>,
+    /// Those that were already missing, before this pass.
+    missing: HashSet<Uuid>,
     /// How many were recognised at another path, for the log.
     moved: usize,
+    /// How many tracks go missing while another file has their path.
+    replaced: usize,
     to_read: Vec<Found>,
     /// How many of them were taken.
     taken: usize,
@@ -195,20 +205,18 @@ impl Plan {
                             release_track: reading.release_track,
                         });
                     }
-                    Err(Failed::Gone) => continue,
-                    // It is said once it is read with the others.
-                    Err(Failed::Because(_)) => {
-                        self.to_read.push(arrival.found);
+                    Err(failed) => {
+                        self.held.extend(arrival.here);
+                        // It is said once it is read with the others.
+                        if let Failed::Because(_) = failed {
+                            self.to_read.push(arrival.found);
+                        }
                         continue;
                     }
                 }
             }
             if arrival.here.is_some() && arrival.hash.is_none() {
-                match sound::hash(&self.program, &file, arrival.found.stamp).await? {
-                    Err(Failed::Gone) => continue,
-                    Err(Failed::Because(reason)) => arrival.hash = Some(Err(reason)),
-                    Ok(hash) => arrival.hash = Some(Ok(hash)),
-                }
+                hash(&self.program, &file, &mut arrival, &mut self.refused).await?;
             }
             read.push(Kept::of(&arrival));
             self.arrivals.push(arrival);
@@ -218,24 +226,20 @@ impl Plan {
             return Ok(false);
         }
 
-        let to_hash = self
-            .to_hash
-            .get_or_insert_with(|| recognise::to_hash(&self.arrivals, &self.candidates));
+        let to_hash = self.to_hash.get_or_insert_with(|| {
+            self.candidates.retain(|it| !self.held.contains(&it.id));
+            let mut to_hash = recognise::to_hash(&self.arrivals, &self.candidates);
+            // Taken from the end, in the order of the arrivals.
+            to_hash.reverse();
+            to_hash
+        });
         while !is_full(read.len(), 0, started.elapsed()) {
             let Some(at) = to_hash.pop() else {
                 break;
             };
             let arrival = &mut self.arrivals[at];
             let file = root.path.join(&arrival.found.path);
-            match sound::hash(&self.program, &file, arrival.found.stamp).await? {
-                // Those that are left to do are before it.
-                Err(Failed::Gone) => {
-                    self.arrivals.swap_remove(at);
-                    continue;
-                }
-                Err(Failed::Because(reason)) => arrival.hash = Some(Err(reason)),
-                Ok(hash) => arrival.hash = Some(Ok(hash)),
-            }
+            hash(&self.program, &file, arrival, &mut self.refused).await?;
             read.push(Kept::of(arrival));
         }
         let finished = to_hash.is_empty();
@@ -261,17 +265,29 @@ impl Plan {
             }
         }
         self.gone.retain(|id| !there.contains(id));
+        for (arrival, verdict) in self.arrivals.iter().zip(&verdicts) {
+            if *verdict == Verdict::Waits {
+                if !arrival.changed {
+                    let path = arrival.found.path.clone();
+                    self.left_out.push((path, Reason::Refused));
+                }
+            } else if let Some(here) = arrival.here {
+                let goes = !there.contains(&here) && !self.missing.contains(&here);
+                self.replaced += usize::from(goes);
+            }
+        }
+        let gone = self.gone.len() + self.replaced;
 
         let state = if self.root.is_none() {
             Some("absent")
         } else if self.files == 0 {
             Some("empty")
-        } else if self.gone.len() * 5 > self.present {
+        } else if gone * 5 > self.present {
             Some("incomplete")
         } else {
             None
         };
-        let (gone, known) = (self.gone.len() as i32, self.present as i32);
+        let (gone, known) = (gone as i32, self.present as i32);
         if !is_whole(database, state, gone, known, self.unsure).await? {
             // What this pass met is said all the same: a folder that cannot be listed may be what holds the alert.
             if self.listed {
@@ -285,8 +301,9 @@ impl Plan {
             let mut change = database.begin().await?;
             recognise::settle(&mut change, &self.arrivals, &self.candidates, &verdicts).await?;
             change.commit().await?;
-            let arrivals = std::mem::take(&mut self.arrivals);
-            self.to_read.extend(arrivals.into_iter().map(|it| it.found));
+            let arrivals = std::mem::take(&mut self.arrivals).into_iter().zip(verdicts);
+            let decided = arrivals.filter(|(_, verdict)| *verdict != Verdict::Waits);
+            self.to_read.extend(decided.map(|(it, _)| it.found));
         }
         Ok(true)
     }
@@ -375,12 +392,33 @@ impl Plan {
             moved = self.moved,
             read = self.to_read.len(),
             unreadable = self.unreadable,
-            missing = self.gone.len(),
+            missing = self.gone.len() + self.replaced,
             back = self.back.len(),
             "the music folder is scanned"
         );
         Ok(())
     }
+}
+
+/// Reads the sound of an arrival. Not once too many were refused: it is then as if it was.
+async fn hash(
+    program: &Path,
+    file: &Path,
+    arrival: &mut Arrival,
+    refused: &mut usize,
+) -> Result<(), Failure> {
+    let hashed = if *refused < MOST_REFUSED {
+        sound::hash(program, file, arrival.found.stamp).await?
+    } else {
+        Err(Failed::Because(Reason::Refused))
+    };
+    arrival.changed = matches!(hashed, Err(Failed::Gone));
+    arrival.hash = Some(hashed.map_err(|failed| match failed {
+        Failed::Gone => Reason::Refused,
+        Failed::Because(reason) => reason,
+    }));
+    *refused += usize::from(!arrival.changed && matches!(arrival.hash, Some(Err(Reason::Refused))));
+    Ok(())
 }
 
 /// In place of those of the last scan.
@@ -419,9 +457,14 @@ async fn plan(database: &PgPool, walk: Option<Walk>, program: &Path) -> Result<P
     .await?;
     let mut known = HashMap::with_capacity(rows.len());
     let mut present = 0;
+    let mut missing = HashSet::new();
     for row in rows {
         let file = Known::read(&row)?;
-        present += usize::from(!file.missing);
+        if file.missing {
+            missing.insert(file.id);
+        } else {
+            present += 1;
+        }
         known.insert(from_bytes(row.try_get("path")?), file);
     }
 
@@ -463,6 +506,7 @@ async fn plan(database: &PgPool, walk: Option<Walk>, program: &Path) -> Result<P
                 found: file,
                 ids: None,
                 hash: None,
+                changed: false,
             });
         } else {
             to_read.push(file);
@@ -484,6 +528,7 @@ async fn plan(database: &PgPool, walk: Option<Walk>, program: &Path) -> Result<P
         to_read.extend(arrivals.drain(..).map(|arrival| arrival.found));
     } else {
         recognise::recall(database, &mut arrivals).await?;
+        arrivals = refused_last(database, arrivals).await?;
     }
     Ok(Plan {
         root,
@@ -497,7 +542,11 @@ async fn plan(database: &PgPool, walk: Option<Walk>, program: &Path) -> Result<P
         arrivals: Vec::new(),
         candidates,
         to_hash: None,
+        refused: 0,
+        held: Vec::new(),
+        missing,
         moved: 0,
+        replaced: 0,
         to_read,
         taken: 0,
         unreadable: 0,
@@ -505,6 +554,29 @@ async fn plan(database: &PgPool, walk: Option<Walk>, program: &Path) -> Result<P
         gone,
         left_out: left_out.unwrap_or_default(),
     })
+}
+
+/// They are taken from the end. Those that the last scan left out are the last ones, from another one each time: a
+/// few that are refused for ever never hold the others.
+async fn refused_last(
+    database: &PgPool,
+    arrivals: Vec<Arrival>,
+) -> Result<Vec<Arrival>, sqlx::Error> {
+    let left_out: Vec<Vec<u8>> = sqlx::query_scalar("select path from left_out where reason = $1")
+        .bind(Reason::Refused.name())
+        .fetch_all(database)
+        .await?;
+    let left_out: HashSet<PathBuf> = left_out.into_iter().map(from_bytes).collect();
+    let (mut last, first): (Vec<_>, Vec<_>) = arrivals
+        .into_iter()
+        .partition(|arrival| left_out.contains(&arrival.found.path));
+    if !last.is_empty() {
+        let any = Uuid::now_v7().as_u128() as usize;
+        let turn = any % last.len();
+        last.rotate_left(turn);
+    }
+    last.extend(first);
+    Ok(last)
 }
 
 /// A file as the database knows it.
