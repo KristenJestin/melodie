@@ -224,17 +224,16 @@ fn parse<R: Read + Seek>(
     reader: &mut Source<R>,
     path: &Path,
 ) -> Result<Option<Reading>, FileParseError> {
+    let mut first = [0; 4];
+    let read = reader.read(&mut first)?;
+    reader.seek(SeekFrom::Start(0))?;
     // By what it holds, else by its name.
     let kind = Probe::new(&mut *reader).guess_file_type()?.file_type();
     reader.seek(SeekFrom::Start(0))?;
-    if kind.is_none() {
-        let mut first = [0; 4];
-        let read = reader.read(&mut first)?;
-        // An Ogg that holds neither Vorbis nor Opus: FLAC, most often.
-        if &first[..read] == b"OggS" {
-            return Ok(None);
-        }
-        reader.seek(SeekFrom::Start(0))?;
+    // An Ogg that holds something else, FLAC most often: the library looks further in it, and takes it for a
+    // format that it is not.
+    if &first[..read] == b"OggS" && !matches!(kind, Some(FileType::Vorbis | FileType::Opus)) {
+        return Ok(None);
     }
     let kind = kind.or_else(|| FileType::from_path(path));
 
