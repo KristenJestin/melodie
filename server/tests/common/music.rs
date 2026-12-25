@@ -324,8 +324,8 @@ pub fn greedy(path: &Path) {
     file.write_all(&made[end..]).unwrap();
 }
 
-/// A library that a program loads before the others: the reads of the file of its standard input fail from the
-/// place that the variable `FAIL_FROM` says, as those of a disk do.
+/// A library that a program loads before the others: the reads of the file `FAIL_FILE` fail from the place
+/// `FAIL_FROM`, two variables, as those of a disk do.
 pub fn failing_reads(library: &Path) {
     const SOURCE: &str = r#"
         #define _GNU_SOURCE
@@ -337,8 +337,8 @@ pub fn failing_reads(library: &Path) {
         ssize_t read(int file, void *to, size_t size) {
             ssize_t (*real)(int, void *, size_t) = dlsym(RTLD_NEXT, "read");
             struct stat one, other;
-            char *from = getenv("FAIL_FROM");
-            if (from && fstat(file, &one) == 0 && fstat(0, &other) == 0 && S_ISREG(one.st_mode)
+            char *from = getenv("FAIL_FROM"), *path = getenv("FAIL_FILE");
+            if (from && path && fstat(file, &one) == 0 && stat(path, &other) == 0
                 && one.st_ino == other.st_ino && one.st_dev == other.st_dev) {
                 off_t left = atoll(from) - lseek(file, 0, SEEK_CUR);
                 if (left <= 0) { errno = EIO; return -1; }

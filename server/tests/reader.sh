@@ -21,10 +21,10 @@ elif [ -e "$0.slow" ]; then
 elif [ -e "$0.broken" ] && [ "$1" = read-sound ]; then
   # As by an ffmpeg that lacks a library.
   exit 127
-elif [ -e "$0.failing" ] && [ "$1" = read-sound ]; then
-  # The disk fails from this place of the file on.
-  read -r FAIL_FROM < "$0.failing"
-  export FAIL_FROM LD_PRELOAD="$0.failing.so"
+elif [ -e "$0.failing" ] && [ "$1" = read-sound ] && [ -n "$2" ]; then
+  # The disk fails from the middle of the file on.
+  FAIL_FROM=$(($(/usr/bin/stat -c %s "$2") / 2))
+  export FAIL_FROM FAIL_FILE="$2" LD_PRELOAD="$0.failing.so"
   exec "$0.real" "$@"
 else
   if [ -e "$0.refusing" ] && [ "$1" = read-sound ]; then
