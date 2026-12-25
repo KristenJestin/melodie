@@ -5,6 +5,7 @@ mod common;
 
 use std::collections::HashMap;
 use std::net::SocketAddr;
+use std::time::{Duration, Instant};
 
 use common::postgres::Database;
 use common::program::{Program, answer, send};
@@ -665,14 +666,15 @@ async fn sign_ins_and_refusals_are_kept() {
     server.end();
 }
 
-/// By batches: there is more to delete here than one takes.
+/// By batches: there is more to delete here than one takes. The server is stopped, it would do it too.
 #[tokio::test(flavor = "multi_thread")]
 async fn sign_ins_and_refusals_are_forgotten_after_90_days() {
     let mut server = Server::start().await;
     let session = server.sign_in("subject-1", FIRST);
     let ended = server.sign_in("subject-1", FIRST);
     server.begin();
-    let mut database = server.database.connect().await;
+    let (kept, provider) = server.end();
+    let mut database = kept.connect().await;
     sqlx::raw_sql(
         "insert into sign_ins (at, refused)
              select now() - interval '91 days', 'old' from generate_series(1, 2500);
@@ -686,7 +688,7 @@ async fn sign_ins_and_refusals_are_forgotten_after_90_days() {
     .unwrap();
     let app = App {
         database: PgPoolOptions::new()
-            .connect_with(server.database.options())
+            .connect_with(kept.options())
             .await
             .unwrap(),
         history: Uuid::nil(),
@@ -710,6 +712,8 @@ async fn sign_ins_and_refusals_are_forgotten_after_90_days() {
     .await
     .unwrap();
     assert_eq!(left, (1, 1), "the session and the sign-in under way");
+    let mut server = Server::start_with(kept, provider, FIRST);
+    server.begin();
     let request = format!("GET {RESERVED}");
     let mut open = [
         server.with_session(&request, &session),
@@ -718,6 +722,40 @@ async fn sign_ins_and_refusals_are_forgotten_after_90_days() {
     open.sort();
     assert_eq!(open, [200, 401]);
     server.end();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_server_forgets_by_itself() {
+    let mut server = Server::start().await;
+    server.sign_in("subject-1", FIRST);
+    server.begin();
+    let (kept, provider) = server.end();
+    let mut database = kept.connect().await;
+    sqlx::raw_sql(
+        "update sign_ins set at = now() - interval '91 days';
+         update sessions set expires_at = now() - interval '1 second';
+         update sign_ins_begun set at = now() - interval '11 minutes';",
+    )
+    .execute(&mut database)
+    .await
+    .unwrap();
+    let server = Server::start_with(kept, provider, FIRST);
+    let started = Instant::now();
+    loop {
+        let left: (i64, i64, i64) = sqlx::query_as(
+            "select (select count(*) from sign_ins), (select count(*) from sessions),
+                    (select count(*) from sign_ins_begun)",
+        )
+        .fetch_one(&mut database)
+        .await
+        .unwrap();
+        if left == (0, 0, 0) {
+            break;
+        }
+        assert!(started.elapsed().as_secs() < 20, "still there: {left:?}");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    drop(server);
 }
 
 /// Before anything deletes them.
