@@ -54,6 +54,11 @@ impl Music {
         self.write(name, &flac(tags));
     }
 
+    /// Moves a file or a folder, date included.
+    pub fn rename(&self, from: &str, to: &str) {
+        rename(&self.path(from), &self.path(to));
+    }
+
     pub fn link(&self, name: &str, target: impl AsRef<Path>) {
         symlink(target, self.path(name)).unwrap();
     }
@@ -251,6 +256,15 @@ pub fn id3_compressed(title: &str) -> Vec<u8> {
     id3_tag(4, &id3_frame(b"TIT2", flags, &content))
 }
 
+/// An ID3v2.3 tag with frames that have another name since: the year, and the people.
+pub fn id3_old(year: &str, producer: &str) -> Vec<u8> {
+    // Each text after the byte that says Latin-1.
+    let year = id3_frame(b"TYER", [0, 0], format!("\0{year}").as_bytes());
+    let people = format!("\0producer\0{producer}\0");
+    let people = id3_frame(b"IPLS", [0, 0], people.as_bytes());
+    id3_tag(3, &[year, people].concat())
+}
+
 /// An ID3v2.3 tag of tables of contents (`CTOC`), each one inside the one before.
 pub fn nested_chapters(depth: usize) -> Vec<u8> {
     const HEADER: usize = 10;
@@ -275,7 +289,7 @@ fn id3_tag(version: u8, frames: &[u8]) -> Vec<u8> {
     tag
 }
 
-/// A frame of ID3v2.4.
+/// A frame of ID3v2.4, and of 2.3 under 128 bytes.
 fn id3_frame(id: &[u8; 4], flags: [u8; 2], content: &[u8]) -> Vec<u8> {
     let mut frame = id.to_vec();
     frame.extend(seven_bits(content.len()));

@@ -179,7 +179,7 @@ impl Plan {
         if self
             .root
             .as_ref()
-            .is_some_and(|root| !root.is_still_there())
+            .is_some_and(|root| !root.is_still_there() && self.present == usize::MAX)
         {
             let present = self.present as i32;
             is_whole(database, Some("absent"), present, present, false).await?;

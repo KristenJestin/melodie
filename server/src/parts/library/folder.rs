@@ -268,7 +268,7 @@ mod tests {
         std::fs::remove_dir(&music).unwrap();
         std::fs::rename(around.path().join("away"), &music).unwrap();
         assert!(walk.is_good());
-        assert!(!walk.root.lacks(Path::new("album/two.flac")));
-        assert!(walk.root.lacks(Path::new("album/three.flac")));
+        assert!(walk.closed.contains(Path::new("album")));
+        assert!(walk.left_out.is_empty());
     }
 }
