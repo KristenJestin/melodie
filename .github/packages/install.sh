@@ -12,6 +12,9 @@ set -euo pipefail
 mirrors=/etc/apt/apt-mirrors.txt
 # In seconds. The longest list takes less than 40 with a mirror that is well, its installation included.
 limit=120
+# TRIAL, taken out before the merge: the first mirror never answers (an address kept for examples).
+sudo sed -i 's#^http://azure.archive.ubuntu.com/#http://192.0.2.1/#' "$mirrors"
+cat "$mirrors"
 
 # download <seconds, 0 for no limit> <argument of apt-get install>...
 download() {
