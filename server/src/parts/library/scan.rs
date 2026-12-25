@@ -37,7 +37,7 @@ enum Step {
     #[default]
     Beginning,
     Listing(Walk),
-    Reading(Plan),
+    Reading(Box<Plan>),
 }
 
 /// What a pass has to do, once the folder is listed.
@@ -76,7 +76,7 @@ impl Job for Scan {
                 match Walk::start(&music.folder) {
                     Some(walk) => self.step = Step::Listing(walk),
                     None => match plan(&app.database, None, &music.reader).await? {
-                        Some(plan) => self.step = Step::Reading(plan),
+                        Some(plan) => self.step = Step::Reading(Box::new(plan)),
                         None => return Ok(Batch::Done),
                     },
                 }
@@ -102,7 +102,7 @@ impl Job for Scan {
                     return Ok(Batch::Done);
                 };
                 let total = plan.to_read.len() as u32;
-                self.step = Step::Reading(plan);
+                self.step = Step::Reading(Box::new(plan));
                 Ok(Batch::More {
                     done: 0,
                     total: Some(total),
