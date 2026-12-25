@@ -29,7 +29,7 @@ export const ThemeSwitch = () => (
               aria-label={themeWords[one]}
               aria-pressed={theme() === one ? "true" : "false"}
               onClick={() => chooseTheme(one)}
-              class={cn("grid h-24 w-28 place-items-center rounded-md transition-colors duration-answer ease-out hover:text-foreground", theme() === one ? "bg-selected text-foreground" : "text-muted-foreground")}
+              class={cn("grid h-24 w-28 place-items-center rounded-md transition-[color,background-color] duration-answer ease-out hover:text-foreground", theme() === one ? "bg-selected text-foreground" : "text-muted-foreground")}
             >
               <Icon of={themeIcons[one]} class="size-14" />
             </button>

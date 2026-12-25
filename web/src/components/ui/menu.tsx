@@ -14,13 +14,13 @@ const Menu = (props: ComponentProps<typeof MenuPrimitive.Menu>) => <MenuPrimitiv
 const MenuTrigger = (props: Classed<ComponentProps<typeof MenuPrimitive.MenuTrigger>>) => <MenuPrimitive.MenuTrigger {...props} />
 
 const popup =
-  "pop z-50 max-h-(--available-height) min-w-menu overflow-x-hidden overflow-y-auto rounded-lg border border-edge bg-popover bg-clip-padding p-4 text-popover-foreground shadow-popup outline-none"
+  "pop z-50 max-h-(--available-height) overflow-x-hidden overflow-y-auto rounded-lg border border-edge bg-popover bg-clip-padding p-4 text-popover-foreground shadow-popup outline-none"
 const item =
   "relative flex cursor-default items-center gap-6 rounded-md px-6 py-4 text-body outline-none select-none data-disabled:pointer-events-none data-disabled:opacity-50"
 const highlighted = "data-highlighted:bg-accent data-highlighted:text-accent-foreground"
 
 const MenuContent = (props: Classed<ComponentProps<typeof MenuPrimitive.MenuContent>>) => (
-  <MenuPrimitive.MenuContent align="start" {...props} class={cn(popup, props.class)} />
+  <MenuPrimitive.MenuContent align="start" {...props} class={cn(popup, "min-w-menu", props.class)} />
 )
 
 const MenuItem = (props: Classed<ComponentProps<typeof MenuPrimitive.MenuItem>> & { variant?: "destructive" }) => {
@@ -59,7 +59,7 @@ const MenuRadioGroup = MenuPrimitive.MenuRadioGroup
 const MenuRadioItem = (props: Classed<ComponentProps<typeof MenuPrimitive.MenuRadioItem>>) => (
   <MenuPrimitive.MenuRadioItem {...props} class={cn(item, highlighted, "pr-32", props.class)}>
     {props.children}
-    <span class="absolute right-8 grid"><MenuPrimitive.MenuItemIndicator><Icon of={Check} /></MenuPrimitive.MenuItemIndicator></span>
+    <span class="absolute right-8 grid"><MenuPrimitive.MenuItemIndicator class="grid"><Icon of={Check} /></MenuPrimitive.MenuItemIndicator></span>
   </MenuPrimitive.MenuRadioItem>
 )
 

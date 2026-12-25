@@ -31,7 +31,7 @@ export const AccountMenu = (props: { folded?: boolean }) => {
         aria-label={`${email()}, ${w.settings}`}
         title={email()}
         data-role={account.known()?.role}
-        class="my-6 flex h-36 w-full shrink-0 items-center gap-10 overflow-hidden rounded-lg px-4 text-left whitespace-nowrap transition-colors duration-hover ease-out hover:bg-ghost-hover aria-expanded:bg-ghost-hover"
+        class="my-6 flex h-36 w-full shrink-0 items-center gap-10 overflow-hidden rounded-lg px-4 text-left whitespace-nowrap transition-[color,background-color] duration-hover ease-out hover:bg-ghost-hover aria-expanded:bg-ghost-hover"
       >
         <span class="grid size-24 shrink-0 place-items-center rounded-full bg-selected text-small font-semibold uppercase">{email().charAt(0)}</span>
         <span class={cn("min-w-0 flex-1 truncate font-medium", written(props.folded))}>{email()}</span>

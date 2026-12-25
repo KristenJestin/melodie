@@ -77,7 +77,7 @@ export const Shell = () => {
         <DialogContent stays>
           <DialogTitle>{w.again}</DialogTitle>
           <DialogDescription>{w.againText}</DialogDescription>
-          <Button variant="primary" onClick={signIn}><Icon of={KeyRound} />{w.signIn}</Button>
+          <Button variant="primary" class="mt-8" onClick={signIn}><Icon of={KeyRound} />{w.signIn}</Button>
         </DialogContent>
       </Dialog>
       <Toaster />

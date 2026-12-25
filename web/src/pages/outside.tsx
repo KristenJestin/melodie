@@ -52,7 +52,7 @@ export const Starting = () => (
 const Card = (props: { title: string; text: string; action?: string; help?: string }) => (
   <Alone>
     <Frame class="px-32 py-40 text-center">
-      <Mark size={56} />
+      <div class="flex justify-center"><Mark size={56} /></div>
       <h1 class="mt-20 text-title font-semibold">{props.title}</h1>
       <p class="mt-4 text-lead text-pretty text-muted-foreground">{props.text}</p>
       <Show when={props.action}>
