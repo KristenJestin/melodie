@@ -1749,7 +1749,8 @@ async fn a_replaced_file_without_ids_to_compare_is_the_same_track() {
     let music = Music::empty();
     let bare = [("TITLE", "Bare")];
     let tagged = identified("Tagged", ONE, ONE);
-    let cases: [(&str, &[(&str, &str)], &[(&str, &str)]); 3] = [
+    type Tags<'a> = &'a [(&'a str, &'a str)];
+    let cases: [(&str, Tags, Tags); 3] = [
         ("none.flac", &bare, &bare),
         ("before.flac", &tagged, &bare),
         ("after.flac", &bare, &tagged),
