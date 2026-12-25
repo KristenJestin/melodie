@@ -1,0 +1,7 @@
+# Over compose.yml, for devices.py alone. Rauthy takes a refresh token in the last 9 of the 30 minutes of its
+# access token, which a check cannot wait for: here it takes it at once. The rest is as installed.
+services:
+  rauthy:
+    environment:
+      REFRESH_NBF_SKEW_DURATION: 1800s
+      REFRESH_TOKEN_GRACE_TIME: ${GRACE:-5s}

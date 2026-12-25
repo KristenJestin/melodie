@@ -1,21 +1,24 @@
 #!/usr/bin/env python3
 """Signs in by the page of a real Rauthy with a real browser, Chrome without a window, and prints what it did.
 
-  browser.py <chromedriver> <Mélodie> <e-mail address> <file that holds the password>
+  browser.py <chromedriver> <Mélodie> <the provider> <e-mail address> <file that holds the password>
 
 What sign-in.py cannot say: that the page works, that a browser takes the cookies, and that a page of Mélodie
-has the session although the browser came from another site. It uses the pages as a person does. Certificates are not checked here, which would
+has the session although the browser came from another site, and that a browser goes back to an application. It uses the pages as a person does. Certificates are not checked here, which would
 need the settings of the machine: sign-in.py and the server check them.
 """
 
+import http.server
 import json
 import subprocess
 import sys
+import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 
-driver, melodie, email, password = sys.argv[1:]
+driver, melodie, provider, email, password = sys.argv[1:]
 with open(password, encoding="utf-8") as file:
     secret = file.read().strip()
 PORT = 9515
@@ -46,6 +49,34 @@ def until(what, look):
             last = error
         time.sleep(0.25)
     raise RuntimeError(f"{what}: nothing after 60 s ({last})")
+
+
+class Application(http.server.BaseHTTPRequestHandler):
+    """What an application of the computer opens for the return."""
+
+    def do_GET(self):
+        self.send_response(200)
+        self.send_header("content-type", "text/html")
+        self.end_headers()
+        if self.path.startswith("/sign-in/return?"):
+            self.wfile.write(b"<title>the application</title>")
+
+    def log_message(self, *_):
+        """The path holds the code."""
+
+
+def to_the_provider(back):
+    return f"{provider}/oidc/authorize?" + urllib.parse.urlencode({
+        "response_type": "code",
+        "client_id": "melodie",
+        "redirect_uri": back,
+        "scope": "openid email",
+        "state": "invented",
+        "nonce": "invented",
+        # Of a verifier nobody has: the code is not exchanged here.
+        "code_challenge": "A" * 43,
+        "code_challenge_method": "S256",
+    })
 
 
 def run(session):
@@ -96,6 +127,26 @@ def run(session):
     refused = [entry["message"][:300] for entry in said if "Content Security Policy" in entry["message"]]
     print(f"what the policy of the pages refused: {refused or 'nothing'}")
 
+    # The provider still knows this browser: nothing is typed, and nothing is pressed.
+    with http.server.HTTPServer(("127.0.0.1", 0), Application) as application:
+        threading.Thread(target=application.serve_forever, daemon=True).start()
+        back = f"http://127.0.0.1:{application.server_port}/sign-in/return"
+        ask("POST", f"{session}/url", {"url": to_the_provider(back)})
+        until("the return to the computer", lambda: script("return document.title") == "the application")
+        application.shutdown()
+    print("the application of a computer: the browser came back to its port")
+
+    back = "io.github.kristenjestin.melodie:/sign-in/return"
+    ask("POST", f"{session}/url", {"url": to_the_provider(back)})
+
+    def sent():
+        said = ask("POST", f"{session}/se/log", {"type": "performance"})
+        events = [json.loads(entry["message"])["message"] for entry in said]
+        return any(event["params"].get("url", "").startswith(f"{back}?") for event in events)
+
+    until("the return to the phone", sent)
+    print("the application of a phone: the browser asked the system for its scheme")
+
 
 with subprocess.Popen([driver, f"--port={PORT}"], stdout=subprocess.DEVNULL) as process:
     try:
@@ -104,7 +155,7 @@ with subprocess.Popen([driver, f"--port={PORT}"], stdout=subprocess.DEVNULL) as 
             "browserName": "chrome",
             "acceptInsecureCerts": True,
             "goog:chromeOptions": {"args": ["--headless=new", "--lang=en", "--window-size=1280,900"]},
-            "goog:loggingPrefs": {"browser": "ALL"},
+            "goog:loggingPrefs": {"browser": "ALL", "performance": "ALL"},
         }
         session = f"/session/{ask('POST', '/session', {'capabilities': {'alwaysMatch': wanted}})['sessionId']}"
         try:
