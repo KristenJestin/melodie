@@ -3,6 +3,7 @@
 
 pub mod postgres;
 pub mod program;
+pub mod provider;
 
 use std::pin::Pin;
 use std::sync::Arc;

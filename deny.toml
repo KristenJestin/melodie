@@ -37,4 +37,5 @@ exceptions = [
     { crate = "libmpv2-sys", allow = ["LGPL-2.1"] },
     # A licence for data, here the list of root certificates: it asks only that its text is passed on.
     { crate = "webpki-roots", allow = ["CDLA-Permissive-2.0"] },
+    { crate = "webpki-root-certs", allow = ["CDLA-Permissive-2.0"] },
 ]
