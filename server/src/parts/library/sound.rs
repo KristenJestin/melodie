@@ -71,7 +71,7 @@ fn become_ffmpeg(file: &Path) -> &'static str {
         Err(Failed::Gone) => return GONE,
         Err(Failed::Because(_)) => return REFUSED,
     };
-    std::process::Command::new("ffmpeg")
+    let _not_started = std::process::Command::new("ffmpeg")
         .args(["-nostdin", "-v", "quiet", "-protocol_whitelist", "fd"])
         // `fd:` is the standard input.
         .args(["-format_whitelist", FORMATS, "-i", "fd:"])
