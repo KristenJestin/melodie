@@ -3,6 +3,7 @@
 
 use std::ffi::CString;
 use std::fs::{self, File, Permissions};
+use std::io::{Seek, SeekFrom, Write};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
@@ -52,6 +53,11 @@ impl Music {
 
     pub fn flac(&self, name: impl AsRef<Path>, tags: &[(&str, &str)]) {
         self.write(name, &flac(tags));
+    }
+
+    /// The same with a sound of its own, the one of this number.
+    pub fn sounding(&self, name: impl AsRef<Path>, number: u32, tags: &[(&str, &str)]) {
+        self.write(name, &sounding(number, tags));
     }
 
     /// Moves a file or a folder, date included.
@@ -145,6 +151,19 @@ pub fn ffmpeg(output: &Path, options: &[&str]) {
     );
 }
 
+/// The same sound under another title: the packets are copied as they are.
+pub fn retag(from: &Path, to: &Path, title: &str) {
+    let made = Command::new("ffmpeg")
+        .args(["-nostdin", "-loglevel", "error", "-y", "-i"])
+        .arg(from)
+        .args(["-map", "0", "-c", "copy", "-metadata"])
+        .arg(format!("title={title}"))
+        .arg(to)
+        .status()
+        .unwrap();
+    assert!(made.success(), "{to:?}");
+}
+
 /// The same, in memory. The name says the format.
 pub fn made(name: &str, options: &[&str]) -> Vec<u8> {
     let folder = tempfile::tempdir().unwrap();
@@ -153,13 +172,14 @@ pub fn made(name: &str, options: &[&str]) -> Vec<u8> {
     fs::read(&path).unwrap()
 }
 
-/// What every FLAC of the tests shares: 200 ms of sound at 8,000 Hz.
+/// 200 ms of sound at 8,000 Hz.
 struct Sound {
     /// The block STREAMINFO, without its header.
     info: Vec<u8>,
     frames: Vec<u8>,
 }
 
+/// What the FLAC of the tests share, but those of `sounding`.
 fn sound() -> &'static Sound {
     static SOUND: OnceLock<Sound> = OnceLock::new();
     SOUND.get_or_init(|| {
@@ -187,11 +207,57 @@ fn sound() -> &'static Sound {
     })
 }
 
+/// Noise, another one for each number, in one frame that is not compressed.
+fn noise(number: u32) -> Sound {
+    const SAMPLES: u16 = 1600;
+    let mut info = [SAMPLES.to_be_bytes(), SAMPLES.to_be_bytes()].concat();
+    // The sizes of the frames, not said.
+    info.extend([0; 6]);
+    // 8,000 Hz, one channel, 16 bits.
+    info.extend((8_000_u32 << 12 | 15 << 4).to_be_bytes());
+    info.extend(u32::from(SAMPLES).to_be_bytes());
+    // The MD5 of the sound, not said.
+    info.extend([0; 16]);
+
+    let mut frames = vec![0xff, 0xf8, 0x74, 0x08, 0];
+    frames.extend((SAMPLES - 1).to_be_bytes());
+    frames.push(sum(&frames, 8, 0x07) as u8);
+    frames.push(0x02);
+    let mut state = number;
+    for _ in 0..SAMPLES {
+        state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        frames.extend(((state >> 16) as u16).to_be_bytes());
+    }
+    frames.extend((sum(&frames, 16, 0x8005) as u16).to_be_bytes());
+    Sound { info, frames }
+}
+
+/// A CRC of so many bits.
+fn sum(bytes: &[u8], bits: u32, polynomial: u32) -> u32 {
+    let top = 1 << (bits - 1);
+    bytes.iter().fold(0, |sum, byte| {
+        let sum = sum ^ (u32::from(*byte) << (bits - 8));
+        (0..8).fold(sum, |sum, _| {
+            let carried = if sum & top != 0 { polynomial } else { 0 };
+            ((sum << 1) ^ carried) & (top | (top - 1))
+        })
+    })
+}
+
 /// Where the comments of a FLAC of the tests begin: a file cut a little after is damaged.
 pub const COMMENTS: usize = 4 + 4 + 34 + 4;
 
 /// A FLAC with these Vorbis comments. All of them together hold 16 MB at most.
 pub fn flac(tags: &[(&str, &str)]) -> Vec<u8> {
+    with(sound(), tags)
+}
+
+/// The same with a sound of its own, the one of this number.
+pub fn sounding(number: u32, tags: &[(&str, &str)]) -> Vec<u8> {
+    with(&noise(number), tags)
+}
+
+fn with(sound: &Sound, tags: &[(&str, &str)]) -> Vec<u8> {
     let sized = |text: &str| {
         let mut bytes = (text.len() as u32).to_le_bytes().to_vec();
         bytes.extend(text.as_bytes());
@@ -203,7 +269,6 @@ pub fn flac(tags: &[(&str, &str)]) -> Vec<u8> {
         comments.extend(sized(&format!("{name}={value}")));
     }
 
-    let sound = sound();
     let mut file = b"fLaC".to_vec();
     for (header, content) in [(0, &sound.info), (0x84, &comments)] {
         assert!(content.len() < 1 << 24, "too large for a block");
@@ -213,6 +278,50 @@ pub fn flac(tags: &[(&str, &str)]) -> Vec<u8> {
     }
     file.extend(&sound.frames);
     file
+}
+
+/// A WAV of 300 GB of silence, that holds almost nothing of the disk: reading it takes minutes. The tags are
+/// found at once, its sound being cut in pieces.
+pub fn endless(path: &Path) {
+    const PIECE: u32 = u32::MAX - 1;
+    let made = made(
+        "sound.wav",
+        &["-fflags", "+bitexact", "-flags:a", "+bitexact"],
+    );
+    assert_eq!(&made[36..40], b"data");
+    let mut file = File::create(path).unwrap();
+    file.write_all(&made[..40]).unwrap();
+    // The program ffmpeg then reads to the end of the file.
+    file.write_all(&[0; 4]).unwrap();
+    for _ in 0..70 {
+        file.write_all(b"data").unwrap();
+        file.write_all(&PIECE.to_le_bytes()).unwrap();
+        file.seek(SeekFrom::Current(PIECE.into())).unwrap();
+    }
+    let end = file.stream_position().unwrap();
+    file.set_len(end).unwrap();
+}
+
+/// An MP4 whose table of the sizes of its packets has 67 million of them, all zeros that the disk does not hold.
+/// Reading it takes more than 1 GB of memory.
+pub fn greedy(path: &Path) {
+    const HOLE: u32 = (1 << 28) - 4096;
+    let mut made = made("sound.m4a", &["-c:a", "aac"]);
+    let number = |made: &[u8], at: usize| u32::from_be_bytes(made[at..at + 4].try_into().unwrap());
+    let mut table = 0;
+    for name in [b"moov", b"trak", b"mdia", b"minf", b"stbl", b"stsz"] {
+        table = made.windows(4).position(|it| it == name).unwrap();
+        let size = number(&made, table - 4) + HOLE;
+        made[table - 4..table].copy_from_slice(&size.to_be_bytes());
+    }
+    assert_eq!(number(&made, table + 8), 0, "one size for all");
+    let count = number(&made, table + 12);
+    made[table + 12..table + 16].copy_from_slice(&(count + HOLE / 4).to_be_bytes());
+    let end = table + 16 + count as usize * 4;
+    let mut file = File::create(path).unwrap();
+    file.write_all(&made[..end]).unwrap();
+    file.seek(SeekFrom::Current(HOLE.into())).unwrap();
+    file.write_all(&made[end..]).unwrap();
 }
 
 /// An ID3v2.4 tag with this title, and a text of its own (`TXXX`) for each of the others.
