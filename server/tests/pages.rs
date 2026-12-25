@@ -57,7 +57,13 @@ async fn a_page_asked_by_its_address_opens_for_anybody() {
 #[tokio::test]
 async fn an_unknown_address_of_the_api_is_an_error_and_not_the_page() {
     let server = server(FILES);
-    for address in ["/v1/unknown", "/v1", "/v1/", "/assets/gone.js", "/robots.txt"] {
+    for address in [
+        "/v1/unknown",
+        "/v1",
+        "/v1/",
+        "/assets/gone.js",
+        "/robots.txt",
+    ] {
         browse(&server, address).await.is_problem(404, "not_found");
     }
     ask(&server, from(None, "POST", "/"))
