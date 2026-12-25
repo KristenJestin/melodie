@@ -263,6 +263,8 @@ a better method is a version number to raise. The queue never holds one job per 
   the server is killed before its end.
 - The server asks for some jobs by itself, at each start and then at a fixed interval, never while one of the
   same name waits or runs: a stop longer than the interval leaves one job to do, not one for each missed.
+- Once an hour, a job of `upkeep` deletes the sign-ins and refusals of more than 90 days, the sessions that ended and the
+  sign-ins nobody came back from.
 - Once a day, a job of `upkeep` deletes the jobs done or cancelled more than 7 days ago. One given up stays
   until an `admin` retries or cancels it.
 - `GET /v1/admin/jobs` lists the jobs `running`, `waiting` (for their turn or their next try) and `given_up`,

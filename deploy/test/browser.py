@@ -76,7 +76,8 @@ def run(session):
     script("location.href = '/v1/admin/jobs'")
     until("the next page", lambda: ask("GET", f"{session}/url") == f"{melodie}/v1/admin/jobs")
     said = until("its text", lambda: script("return document.readyState === 'complete' && document.body.textContent"))
-    print(f"what that page asks: {'signed in' if said.strip().startswith('[]') else said[:500]}")
+    # The list of the jobs, whatever is in it.
+    print(f"what that page asks: {'signed in' if said.strip().startswith('[') else said[:500]}")
 
 
 with subprocess.Popen([driver, f"--port={PORT}"], stdout=subprocess.DEVNULL) as process:

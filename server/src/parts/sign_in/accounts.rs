@@ -105,7 +105,7 @@ pub async fn keep_refusal(
 }
 
 /// Deletes what is not to be kept: the sign-ins and refusals of more than 90 days, the sessions that ended,
-/// the sign-ins nobody came back from. Asked for by nobody yet: a job has to be asked for regularly first.
+/// the sign-ins nobody came back from.
 #[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct Forget {
     #[serde(skip)]
@@ -118,7 +118,7 @@ impl Forget {
 }
 
 impl Job for Forget {
-    const NAME: &'static str = "forget_sign_ins";
+    const NAME: &'static str = "forget-sign-ins";
     const QUEUE: Queue = Queue::Upkeep;
 
     async fn batch(&mut self, app: &App) -> Result<Batch, Failure> {

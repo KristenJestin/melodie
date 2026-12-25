@@ -139,7 +139,7 @@ first start, so change it there and remove the line.
 
 In a browser, open `https://music.home.arpa/v1/sign-in`. The page of the login provider asks for the address and the
 password, then sends the browser back to Mélodie, signed in. There is no page at `/` yet, and the browser says that
-nothing is there; `https://music.home.arpa/v1/admin/jobs`, which only the `admin` can read, shows an empty list, `[]`.
+nothing is there; `https://music.home.arpa/v1/admin/jobs`, which only the `admin` can read, shows the jobs under way: most often none, `[]`.
 
 To let somebody else in, make their account at the login provider (`https://login.home.arpa/auth/v1/admin`), add their
 address to `ACCOUNTS`, after the first one, then `docker compose up -d --wait`. To cut somebody, take their address out and

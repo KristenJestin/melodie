@@ -7,6 +7,7 @@ mod provider;
 mod sessions;
 
 use std::pin::Pin;
+use std::time::Duration;
 
 use axum::extract::{Query, State};
 use axum::http::request::Parts;
@@ -46,7 +47,11 @@ pub fn part() -> Part {
             "accounts",
             include_str!("migrations/20261225100000_accounts.sql"),
         )],
-        jobs: vec![Kind::of::<Forget>()],
+        // Anybody can begin a sign-in: what nobody came back from does not pile up for a day.
+        jobs: vec![Kind::every(
+            Duration::from_secs(60 * 60),
+            &Forget::default(),
+        )],
     }
 }
 
