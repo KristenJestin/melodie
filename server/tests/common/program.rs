@@ -14,7 +14,10 @@ const PATIENCE: Duration = Duration::from_secs(30);
 
 /// The program with no variable but these.
 pub fn command(variables: &[(&str, &str)]) -> Command {
-    let mut command = Command::new(PROGRAM);
+    bare(Command::new(PROGRAM), variables)
+}
+
+fn bare(mut command: Command, variables: &[(&str, &str)]) -> Command {
     command
         .env_clear()
         .envs(variables.iter().copied())
@@ -34,6 +37,11 @@ pub struct Program {
 impl Program {
     /// On a free port of this machine, with this database.
     pub fn start(database: &Database, more: &[(&str, &str)]) -> Program {
+        Program::start_as(Command::new(PROGRAM), database, more)
+    }
+
+    /// The same with another program than the built one, that reads the same variables.
+    pub fn start_as(program: Command, database: &Database, more: &[(&str, &str)]) -> Program {
         let (address, password) = (database.address(), database.password_file());
         let mut variables = vec![
             ("MELODIE_LISTEN", "127.0.0.1:0"),
@@ -41,7 +49,7 @@ impl Program {
             ("MELODIE_DATABASE_PASSWORD_FILE", password.to_str().unwrap()),
         ];
         variables.extend(more);
-        let mut child = command(&variables).spawn().unwrap();
+        let mut child = bare(program, &variables).spawn().unwrap();
         let (sender, lines) = channel();
         let outputs: [Box<dyn Read + Send>; 2] = [
             Box::new(child.stdout.take().unwrap()),

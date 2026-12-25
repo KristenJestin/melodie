@@ -100,7 +100,7 @@ fn part() -> Part {
             .routes(routes!(open))
             .routes(routes!(failing))
             .routes(routes!(panicking)),
-        migrations: vec![],
+        ..Part::default()
     }
 }
 
