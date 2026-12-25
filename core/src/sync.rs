@@ -907,6 +907,8 @@ mod tests {
     #[test]
     fn a_copy_written_by_the_version_before_is_searched_and_synchronised_without_a_full_copy() {
         let (_d, env, fake, client) = setup(40);
+        // a server says a track is liked in its album too, which a light sync reads
+        fake.state.songs.lock().unwrap()[1]["starred"] = json!("2026-09-01T00:00:00Z");
         std::fs::create_dir_all(db::cache_dir(&env)).unwrap();
         std::fs::write(db::db_path(&env), BY_THE_VERSION_BEFORE).unwrap();
         let holds = |skips: &[(&str, i64)]| {
