@@ -48,9 +48,16 @@ sudo chmod 777 /srv/music
 echo invented > /srv/music/track.flac
 
 # Some runners of GitHub have a program of their own on 127.0.0.2:443 (`egress-outbound-proxy`), which is not
-# ours to stop. Here every machine has one: what works beside it does not depend on the runner received.
+# ours to stop. Docker takes the ports of the page on every address, that one too: here it takes them on
+# 127.0.0.1 alone, the address of both names below. The compose file stays as it is.
+{ sudo cat /etc/docker/daemon.json 2> /dev/null || echo '{}'; } |
+  jq '."default-network-opts".bridge."com.docker.network.bridge.host_binding_ipv4" = "127.0.0.1"' > "$work/daemon.json"
+sudo install -D -m 644 "$work/daemon.json" /etc/docker/daemon.json
+sudo systemctl restart docker
+
+# Every machine gets such a neighbour, so that the check does not depend on the runner received.
 sudo python3 -m http.server 443 --bind 127.0.0.2 > /dev/null 2>&1 &
-until sudo ss -Htln 'sport = :443' | grep -qF 127.0.0.2:443; do
+until sudo ss -Htln 'sport = :443' | grep -q .; do
   if [ "$SECONDS" -gt 60 ]; then echo 'nothing listens on 127.0.0.2:443' >&2; exit 1; fi
   sleep 1
 done
@@ -58,8 +65,11 @@ done
 export COMPOSE_PROGRESS=quiet
 # `-v` and not `-x`: the lines as they are written, without what they generate.
 cd "$work"
-if ! bash -euvo pipefail steps.sh; then
+if ! bash -euvo pipefail steps.sh 2>&1 | tee "$work/output"; then
   echo 'FAILED: a line of the page'
+  if grep -q 'address already in use' "$work/output"; then
+    sudo ss -Htanp 'sport = :443' | sed 's/^/FAILED: the port 443 is held: /'
+  fi
   cd "$work/melodie" && docker compose ps --all && docker compose logs --tail 60
   exit 1
 fi
