@@ -1,11 +1,9 @@
 #!/usr/bin/env python3
-"""What a real Rauthy does for the applications: each device signs in by itself, renews, is revoked.
+"""The applications, with a real Rauthy: each signs in by itself, registers its device, and is revoked alone.
 
-  devices.py <trial> <Mélodie> <the provider> <certificate of the authority> <e-mail address> <file that holds the password>
+  devices.py <Mélodie> <the provider> <certificate of the authority> <e-mail address> <file that holds the password>
 
-Prints one line per step, never a token nor a code. An application renews its access token with a refresh
-token, which Rauthy takes only near the end of the access token: `early` tries it before, as compose.yml sets
-it; `revoke` and `cut` need renewal.yml, which lets a refresh token serve at once.
+Prints one line per step, never a token, a key nor a code.
 """
 
 import base64
@@ -15,12 +13,11 @@ import json
 import secrets
 import sys
 import threading
-import time
 import urllib.parse
 
 from rauthy import Browser
 
-trial, melodie, provider, authority, email, password = sys.argv[1:]
+melodie, provider, authority, email, password = sys.argv[1:]
 with open(password, encoding="utf-8") as file:
     secret = file.read().strip()
 ANDROID = "io.github.kristenjestin.melodie:/sign-in/return"
@@ -54,11 +51,11 @@ class Device:
     """An application on its own device: nothing is shared with another, not even the browser."""
 
     def __init__(self):
-        self.browser = Browser(authority)
-        self.access = self.refresh = None
+        self.browser = self.token = self.id = self.key = None
 
     def sign_in(self, back, follow=False):
         """Says how far it came. `follow`: the return is also opened, as a browser does."""
+        self.browser = Browser(authority)  # The provider knows it no more.
         verifier, state = secrets.token_urlsafe(48), secrets.token_urlsafe(16)
         challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
         login = f"{provider}/oidc/authorize?" + urllib.parse.urlencode({
@@ -83,96 +80,54 @@ class Device:
         said = dict(urllib.parse.parse_qsl(given.split("?", 1)[1]))
         if said.get("state") != state:
             return "sent back with another state"
-        return self.ask_tokens(
-            {"grant_type": "authorization_code", "code": said["code"], "redirect_uri": back, "code_verifier": verifier}
-        )
-
-    def ask_tokens(self, form, lost=False):
-        """`lost`: the provider answered, and the device never knew."""
-        status, _, answer = self.browser.ask(f"{provider}/oidc/token", "POST", form={"client_id": "melodie", **form})
-        answer = json.loads(answer)
+        status, _, answer = self.browser.ask(f"{provider}/oidc/token", "POST", form={
+            "client_id": "melodie",
+            "grant_type": "authorization_code",
+            "code": said["code"],
+            "redirect_uri": back,
+            "code_verifier": verifier,
+        })
         if status != 200:
-            return f"{status} {answer.get('error')}"
-        if not lost:
-            self.access, self.refresh = answer["access_token"], answer.get("refresh_token")
-        return status if answer.get("refresh_token") else f"{status}, without a refresh token"
+            return status
+        answer = json.loads(answer)
+        self.token = answer["access_token"]
+        return f"{status}, with a refresh token" if answer.get("refresh_token") else status
 
-    def renew(self, lost=False):
-        return self.ask_tokens({"grant_type": "refresh_token", "refresh_token": self.refresh or "none"}, lost)
+    def register(self, kind):
+        status, answer = self.ask(self.token, "/v1/devices", "POST", {"name": "Invented", "kind": kind})
+        if status == 201:
+            said = json.loads(answer)
+            self.id, self.key = said["id"], said["key"]
+        return status
 
-    def revoke(self, token, hint):
-        form = {"client_id": "melodie", "token": token, "token_type_hint": hint}
-        return self.browser.ask(f"{provider}/oidc/token/revoke", "POST", form=form)[0]
+    def ask(self, said, path, method="GET", body=None):
+        headers = {"authorization": f"Bearer {said}"}
+        status, _, answer = self.browser.ask(f"{melodie}{path}", method, body, headers)
+        return status, answer
 
-    def asks(self, address):
-        return self.browser.ask(address, headers={"authorization": f"Bearer {self.access}"})[0]
-
-    def at_melodie(self):
-        return self.asks(f"{melodie}/v1/account")
-
-    def at_the_provider(self):
-        return self.asks(f"{provider}/oidc/userinfo")
-
-    def claims(self):
-        body = self.access.split(".")[1]
-        return json.loads(base64.urlsafe_b64decode(body + "=" * (-len(body) % 4)))
+    def gets_in(self):
+        return self.ask(self.key, "/v1/account")[0]
 
 
-def signed_in():
-    device = Device()
-    got = device.sign_in(ANDROID)
-    if got != 200:
-        sys.exit(f"a device does not sign in: {got}")
-    return device
+computer, loopback = Device(), Loopback()
+step("to a free port of the computer", computer.sign_in(loopback.address, follow=True))
+step("the return came to that port", len(loopback.came) == 1)
+other = loopback.address.replace("/sign-in/return", "/elsewhere")
+step("to another path of the computer", Device().sign_in(other))
+step("to a port of another machine", Device().sign_in("http://192.0.2.1:4000/sign-in/return"))
+phone = Device()
+step("to the scheme of the application", phone.sign_in(ANDROID))
+step("to another scheme", Device().sign_in("com.example.other:/sign-in/return"))
 
-
-if trial == "returns":
-    computer, loopback = Device(), Loopback()
-    step("to a free port of the computer", computer.sign_in(loopback.address, follow=True))
-    step("the return came to that port", len(loopback.came) == 1)
-    step("Mélodie takes its access token", computer.at_melodie() if computer.access else None)
-    other = loopback.address.replace("/sign-in/return", "/elsewhere")
-    step("to another path of the computer", Device().sign_in(other))
-    step("to a port of another machine", Device().sign_in("http://192.0.2.1:4000/sign-in/return"))
-    phone = Device()
-    step("to the scheme of the application", phone.sign_in(ANDROID))
-    step("Mélodie takes its access token", phone.at_melodie() if phone.access else None)
-    step("to another scheme", Device().sign_in("com.example.other:/sign-in/return"))
-
-elif trial == "early":
-    device = signed_in()
-    step("a renewal just after the sign-in", device.renew())
-    step("its access token, at the provider", device.at_the_provider())
-    step("its access token, at Mélodie", device.at_melodie())
-
-elif trial == "revoke":
-    lost, kept = signed_in(), signed_in()
-    before = kept.claims()
-    time.sleep(2)  # for other dates
-    step("the device kept renews", kept.renew())
-    after = kept.claims()
-    same = [name for name, value in after.items() if before.get(name) == value]
-    step("what a renewal keeps in the access token", " ".join(sorted(same)))
-    step("the device lost is revoked, by its refresh token", lost.revoke(lost.refresh, "refresh_token"))
-    step("it renews", lost.renew())
-    step("its access token, at the provider", lost.at_the_provider())
-    step("its access token, at Mélodie", lost.at_melodie())
-    step("the access token of the other, at the provider", kept.at_the_provider())
-    step("the access token of the other, at Mélodie", kept.at_melodie())
-    step("the other renews", kept.renew())
-    third = signed_in()
-    step("a third is revoked, by its access token alone", third.revoke(third.access, "access_token"))
-    step("it renews", third.renew())
-    step("the other renews again", kept.renew())
-
-elif trial == "cut":
-    for wait in (0, 10):
-        device = signed_in()
-        step("a renewal whose answer is lost", device.renew(lost=True))
-        time.sleep(wait)
-        step(f"the same again, {wait} s later", device.renew())
-        step("its old access token, at Mélodie", device.at_melodie())
-        step("a new sign-in", Device().sign_in(ANDROID))
-
-else:
-    sys.exit(f"no such trial: {trial}")
+step("the computer registers", computer.register("computer"))
+step("it gets in", computer.gets_in())
+step("the phone registers", phone.register("phone"))
+step("it gets in", phone.gets_in())
+step("with its access token alone", phone.ask(phone.token, "/v1/account")[0])
+step("the computer revokes the phone", computer.ask(computer.key, f"/v1/devices/{phone.id}", "DELETE")[0])
+step("the phone gets in", phone.gets_in())
+step("it registers again with the same token", phone.register("phone"))
+step("the computer gets in", computer.gets_in())
+step("the phone signs in again", phone.sign_in(ANDROID))
+step("it registers", phone.register("phone"))
+step("it gets in", phone.gets_in())

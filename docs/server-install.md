@@ -168,7 +168,8 @@ run the same command: they are refused at the first request after this restart, 
   `LOGIN_HOST`, put the first one back, run `docker compose up -d --wait`, and the same accounts get in again. For a lost
   volume there is no way back yet: do not delete it.
 - A session of a browser lasts 7 days. Then, or after a sign-out, the browser goes through the provider again. Somebody
-  disabled at the provider alone keeps an open session until then.
+  disabled at the provider alone keeps an open session until then, and their applications without end: take their address
+  out of `ACCOUNTS` to cut both.
 
 When the way back is refused, a page says what to do. It does not say why, as anybody can see it:
 

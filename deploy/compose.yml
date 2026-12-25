@@ -164,7 +164,7 @@ configs:
           "io.github.kristenjestin.melodie:/sign-in/return"
         ],
         "enabled": true,
-        "flows_enabled": ["authorization_code", "refresh_token"],
+        "flows_enabled": ["authorization_code"],
         "access_token_alg": "EdDSA",
         "id_token_alg": "EdDSA",
         "auth_code_lifetime": 60,

@@ -138,50 +138,25 @@ else
 fi
 
 # The applications, each on its own device.
-devices() {
-  "$root/deploy/test/devices.py" "$1" https://music.home.arpa https://login.home.arpa/auth/v1 \
-    authorities/melodie-ca.crt admin@example.com "$work/password" 2>&1
-}
-report 'an application gets the browser back' 'to a free port of the computer: 200
+report 'an application gets the browser back, registers its device, and is revoked alone' 'to a free port of the computer: 200
 the return came to that port: True
-Mélodie takes its access token: 200
 to another path of the computer: refused at the login page, 400
 to a port of another machine: refused at the login page, 400
 to the scheme of the application: 200
-Mélodie takes its access token: 200
-to another scheme: refused at the login page, 400' "$(devices returns)"
-report 'a renewal long before the end signs the device out' 'a renewal just after the sign-in: 400 invalid_grant
-its access token, at the provider: 401
-its access token, at Mélodie: 200' "$(devices early)"
-
-# renew_at_once <grace time>
-renew_at_once() {
-  GRACE=$1 docker compose -f compose.yml -f "$root/deploy/test/renewal.yml" up -d --wait rauthy
-}
-renew_at_once 5s
-report 'a device revoked alone' 'the device kept renews: 200
-what a renewal keeps in the access token: amr aud auth_time azp client_id email email_verified iss roles scope sub typ
-the device lost is revoked, by its refresh token: 200
-it renews: 400 invalid_grant
-its access token, at the provider: 401
-its access token, at Mélodie: 200
-the access token of the other, at the provider: 200
-the access token of the other, at Mélodie: 200
-the other renews: 200
-a third is revoked, by its access token alone: 200
-it renews: 400 invalid_grant
-the other renews again: 200' "$(devices revoke)"
-cut='a renewal whose answer is lost: 200
-the same again, 0 s later: 400 invalid_grant
-its old access token, at Mélodie: 200
-a new sign-in: 200
-a renewal whose answer is lost: 200
-the same again, 10 s later: 400 invalid_grant
-its old access token, at Mélodie: 200
-a new sign-in: 200'
-report 'a renewal cut by the network' "$cut" "$(devices cut)"
-renew_at_once 60s
-report 'the same with a longer grace time' "$cut" "$(devices cut)"
+to another scheme: refused at the login page, 400
+the computer registers: 201
+it gets in: 200
+the phone registers: 201
+it gets in: 200
+with its access token alone: 401
+the computer revokes the phone: 204
+the phone gets in: 401
+it registers again with the same token: 401
+the computer gets in: 200
+the phone signs in again: 200
+it registers: 201
+it gets in: 200' "$("$root/deploy/test/devices.py" https://music.home.arpa https://login.home.arpa/auth/v1 \
+  authorities/melodie-ca.crt admin@example.com "$work/password" 2>&1)"
 
 before=$(ask https://music.home.arpa/v1/info)
 docker compose exec -T server touch /cache/old

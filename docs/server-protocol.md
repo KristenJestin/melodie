@@ -55,7 +55,7 @@ therefore never overwrite what has been playing elsewhere since.
 
 - Behind TLS, on one host. HTTP for the library, the audio and the covers; one WebSocket,
   `GET /v1/connect`, for the session. One JSON object per text frame.
-- `Authorization: Bearer <access token>` everywhere for the applications, WebSocket and audio
+- `Authorization: Bearer <key of the device>` everywhere for the applications, WebSocket and audio
   included. The web pages use a cookie instead (see "Login and devices"). **No secret is ever in a
   URL.**
 - The HTTP API is described in OpenAPI 3.1, the WebSocket in AsyncAPI. Both files are generated from
@@ -94,17 +94,19 @@ image, 20 connections per account.
 **Mélodie writes no login.** Accounts, passkeys, the login page and the tokens belong to an OpenID
 Connect provider, a separate and maintained program (Rauthy by default, written in Rust
 and audited; any standard provider is accepted). `melodie-server` stores no password and issues no OAuth token.
+It gives each device a key of its own, and the provider is not asked again: the provider says who somebody is, the server which
+devices get in.
 
 | Part | Work |
 |---|---|
-| OpenID Connect provider | accounts, passkeys, login page, issue, renewal and revocation of the tokens |
-| `melodie-core` | authorization code with PKCE (`S256`) and renewal, through the `openidconnect` crate |
-| daemon | the only process of a computer that renews and stores tokens; the window and the command line ask it through its socket |
-| Android application | opens the page (Custom Tab), encrypts the stored token with a Keystore key |
-| `melodie-server` | checks each token with a maintained library (signature, issuer, audience, expiry), maps `sub` to an account, keeps the list of devices |
+| OpenID Connect provider | accounts, passkeys, login page, the tokens of a sign-in |
+| `melodie-core` | authorization code with PKCE (`S256`), through the `openidconnect` crate; registers the device, then drops the tokens |
+| daemon | the only process of a computer that holds its key; the window and the command line ask it through its socket |
+| Android application | opens the page (Custom Tab), encrypts the key of the device with a Keystore key |
+| `melodie-server` | checks the token of a sign-in with a maintained library (signature, issuer, audience, expiry), maps `sub` to an account, gives the devices their keys, keeps their list, checks each request |
 
 - Applications are one public client: return to a loopback address with a free port on a computer
-  (RFC 8252), to a private scheme on Android, distinct from the `melodie:` addresses. The token is in the keyring (Secret Service, Keystore).
+  (RFC 8252), to a private scheme on Android, distinct from the `melodie:` addresses. The key of the device is in the keyring (Secret Service, Keystore).
 - The web pages: `GET /v1/sign-in` sends the browser to the provider, which sends it back to
   `/v1/sign-in/return`; the server does the exchange (PKCE, `state`, `nonce`), reads who came and drops the tokens.
   The browser only holds a session cookie (`HttpOnly`, `Secure`, `SameSite=Strict`), held by `tower-sessions` in the
@@ -114,22 +116,34 @@ and audited; any standard provider is accepted). `melodie-server` stores no pass
   keeps the web pages until then, 7 days at most. To cut them before, take their address out of `MELODIE_ACCOUNTS` and restart the server.
 - During the sign-in, a second cookie holds the `state`, for 10 minutes. It is `SameSite=Lax`: a browser keeps a strict
   one to itself when it comes back from another site.
-- An application sends an access token, which has to say what it is (`at+jwt` in its header, or `typ: Bearer` in its
-  claims). An id token opens nothing.
+- **An application registers its device once**, right after the sign-in: `POST /v1/devices` with the access token of the
+  provider and `{name, kind}`, `kind` being `computer` or `phone`. The answer is `{id, key}`. The token has to say what it is
+  (`at+jwt` in its header, or `typ: Bearer` in its claims); it opens no other route, and registers one device, once. An id
+  token opens nothing. The application then drops all the tokens of the provider.
+- **The key** is 256 random bits, shown once. The server keeps its SHA-256 only. The application sends it with each request,
+  and never renews it. It is refused (401) once the device is revoked, once it was not used for 90 days, or once the address
+  of the account left the configuration.
+- **Why no renewal**: with Rauthy, a refresh token serves once. When the network cuts and the answer is lost, the device has
+  neither the old one nor the new one, and the person has to sign in again. Its grace time does not change it (tried with
+  Rauthy 0.38.5).
+- **The limit of it**: somebody disabled at the provider only keeps their applications, until their devices are revoked or
+  their address leaves `MELODIE_ACCOUNTS`. A stolen key works until then too.
+- When the answer of the registration is lost, the person signs in again. The device left behind has a key nobody knows: it
+  stays in the list, never used (`last_used_at` null), until somebody revokes it or 90 days pass.
 - Only the accounts allowed in the server's configuration get in, named there by their e-mail address. The first one is
   the `admin`. The address counts at the first sign-in only, and only if the provider says it is verified; the account
   then belongs to that `sub` of that provider, whatever its address becomes. An account taken out of the configuration
-  is refused at the first request after the restart that reads it, even with a web session still open.
-- A device registers itself `{id, name, kind}`, `kind` being `computer`, `phone` or `web`.
-  `DELETE /v1/devices/{id}` closes its connection and refuses it. A lost device is also revoked at the
-  provider. **To check** with a real Rauthy, before relying on it: revoking a single device or all those of the
-  account, the return to a private scheme on Android, and the grace time of a renewal (5 seconds by
-  default, too short for a phone losing the network).
-- An open WebSocket is checked again at each token renewal.
-- If the provider is down, a device keeps working until its access token expires, then as offline.
+  is refused at the first request after the restart that reads it, whatever the device.
+- **A browser is a device too** (`web`), registered by its sign-in and named after what it says it is (`Firefox, Linux`). It
+  has its session and no key. It leaves the list when the session ends: signed out, signed in again, or after 7 days.
+- An account sees and changes its own devices only, an `admin` too. The device of another account answers as one that does
+  not exist (404). A revoked device is refused from its next request on, and a browser loses its session.
+- The last use of a device is written once an hour at most.
+- An open WebSocket is closed when its device is revoked.
+- If the provider is down, nobody new signs in; the devices keep working.
 - The three connection states stay: `no-login`, `auth-refused` (401), `unreachable`.
 - Tests use a fake provider: wrong signature, issuer or audience, expired token, account not allowed,
-  revoked device during playback, renewal cut by the network.
+  revoked device, also during playback. The returns to an application and its registration are tried with a real Rauthy in CI.
 
 ## HTTP
 
@@ -138,7 +152,8 @@ and audited; any standard provider is accepted). `melodie-server` stores no pass
 | `GET /v1/info`, `/healthz`, `/readyz` | version and login address; alive; able to answer. No login |
 | `GET /v1/sign-in`, `GET /v1/sign-in/return`, `POST /v1/sign-out` | the sign-in of the web pages, see "Login and devices". A browser refused there gets a page, a program the error |
 | `GET /v1/account` | who is signed in: `{email, role}`, `role` being `admin` or `listener` |
-| `GET /v1/devices`, `PATCH`, `DELETE /v1/devices/{id}` | the devices; rename one; revoke one |
+| `POST /v1/devices` | registers the device of an application, with an access token of the provider: `{id, key}` |
+| `GET /v1/devices`, `PATCH`, `DELETE /v1/devices/{id}` | the devices of the account: `[{id, name, kind, created_at, last_used_at, current}]`, `current` being the one that asks; rename one, `{name}`; revoke one |
 | `GET /v1/export` | everything that belongs to the person: likes, ratings, playlists, plays, tags, notes, in documented JSON |
 | `GET /v1/admin/problems`, `POST /v1/admin/scan/confirm` | the state of the music folder, the missing and unreadable files, the probable duplicates; accept that files are gone. See "The scan" |
 | `GET /v1/changes?since=<cursor>` | a page of what was added, changed or removed: tracks, albums, artists, playlists, likes, ratings, plays, and the next cursor. No cursor: everything. An expired cursor: 410, start again |
@@ -249,7 +264,7 @@ The player never opens an address. It reads from `melodie-core`, which gives the
 cache, else the server, by ranges. On a computer, mpv reads through a stream callback
 (`mpv_stream_cb`); on Android, Media3 through its own `DataSource`.
 
-- The token never reaches the player, and a token renewed in the middle of a track is not heard.
+- The key of the device never reaches the player.
 - The next track is fetched as soon as the current one is complete.
 - The network drops: the music goes on with what is buffered, then waits, showing it, and resumes by itself
   if the network is back within 5 minutes.
@@ -583,8 +598,8 @@ result.
 
 ### Login
 
-An expired token never locks the device: everything local stays usable, and the token is renewed on
-return. If the device was revoked, it stops synchronising and says so; it erases nothing by itself.
+A key that is refused never locks the device: everything local stays usable. The device was revoked, or not used for 90 days:
+it stops synchronising, says that the person has to sign in again, and erases nothing by itself.
 
 ## Security
 
@@ -598,7 +613,7 @@ return. If the device was revoked, it stops synchronising and says so; it erases
   nothing and is kept nowhere (`default-src 'none'`, `no-store`).
 - The webhook is signed with its time; more than 5 minutes old, or seen before, it is refused.
 - The server opens only the addresses of its configuration.
-- Secrets are read from files. No token, address with a query or title played goes in a log.
+- Secrets are read from files. No token, key, address with a query or title played goes in a log.
 - Logins, refusals and revocations are kept for 90 days and shown. The same refusal is kept once a minute.
 - CI refuses a dependency with a known flaw (`cargo-deny`, `pnpm audit`); updates arrive as pull requests.
 - Two roles: `admin` and `listener`. The first account is `admin`, and one `admin` always remains. What each may do is in
@@ -687,7 +702,7 @@ win over the address without a word.
 
 ### Tables
 
-`server` (one row: `history`), `melodie_migrations`; the schema `apalis` (the queue, with its own migrations), `job_notes`; `accounts`, `sign_ins`, `sign_ins_begun`, `devices`, `sessions`; `files`, `tracks`, `albums`, `artists`, `credits`, `raw_tags`, `left_out`, `folder_alerts`, `scan` (one row), `covers`;
+`server` (one row: `history`), `melodie_migrations`; the schema `apalis` (the queue, with its own migrations), `job_notes`; `accounts`, `sign_ins`, `sign_ins_begun`, `tokens_used`, `devices`, `sessions`; `files`, `tracks`, `albums`, `artists`, `credits`, `raw_tags`, `left_out`, `folder_alerts`, `scan` (one row), `covers`;
 `waveforms`, `genres`, `genre_parents`, `genre_forms`; `mixes`, `mix_rows`, `neighbours`;
 `playlists`, `playlist_rows`, `likes`, `ratings`, `plays`, `images`; `operations`, `changes`; `settings`, `log`, `audit`, `backups`. Each personal
 table carries the account from the first day, even with a single one.
