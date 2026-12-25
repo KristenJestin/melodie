@@ -248,7 +248,8 @@ a better method is a version number to raise. The queue never holds one job per 
   being given every 5 s. Every job can therefore run twice without harm, and that death counts as a try:
   a job that kills the server each time is given up after its last one.
 - On stop, the server finishes the current batch of each job, for 7 s at most, and gives the job back: the
-  next start goes on at once, and it does not count as a try. A longer batch is cut, and done again.
+  next start goes on at once. A longer batch is cut, and done again. A stop never counts as a try, even when
+  the server is killed before its end; nor does a database that goes away while the server runs.
 - `GET /v1/admin/jobs` lists the jobs `running`, `waiting` (for their turn or their next try) and `given_up`,
   with their progress, their tries and the reason of the last failure: one sentence that says what to do.
   It is written in the program, so it holds no secret, address nor path; the cause is in the log.

@@ -88,17 +88,17 @@ impl ListedJob {
     }
 }
 
-/// `Killed` is what apalis calls a job not to be tried again: given up at once, or cancelled.
+/// `Killed` is what apalis calls a job not to be tried again: given up, or cancelled. The tries are one
+/// under zero while a stop is under way, see `runner::announce`.
 const LIST: &str = "
     select *, case when state = 'waiting' and run_at > now()
                    then (extract(epoch from run_at) * 1000)::bigint end as next_try
     from (
-        select jobs.id, jobs.job_type as queue, jobs.attempts, jobs.run_at,
+        select jobs.id, jobs.job_type as queue, greatest(jobs.attempts, 0) as attempts, jobs.run_at,
                convert_from(jobs.job, 'UTF8')::jsonb ->> 'name' as name,
                coalesce(notes.done, 0) as done, notes.total, notes.reason,
                case when jobs.status in ('Queued', 'Running') then 'running'
                     when jobs.status = 'Killed' then 'given_up'
-                    when jobs.status = 'Failed' and jobs.attempts >= jobs.max_attempts then 'given_up'
                     else 'waiting' end as state
         from apalis.jobs jobs left join job_notes notes on notes.job = jobs.id
         where jobs.status <> 'Done'

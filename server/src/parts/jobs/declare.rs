@@ -68,7 +68,9 @@ pub trait Job: Serialize + DeserializeOwned + Send + 'static {
     const PRIORITY: u16 = 0;
     /// How long to wait after each failure. After the last one, the job is given up.
     /// The death of the server in the middle of the job is a failure too: without a retry, the job does
-    /// not go on after it.
+    /// not go on after it. A stop is not, nor a database that goes away while the server runs.
+    ///
+    /// How many tries a job has is fixed when it is asked for; the waits are those of the running version.
     const RETRIES: &'static [Duration] = &[
         MINUTE,
         MINUTE.saturating_mul(5),
