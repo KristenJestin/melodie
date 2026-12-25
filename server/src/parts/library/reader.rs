@@ -6,7 +6,8 @@
 use std::io::{BufRead, Write};
 use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
-use std::process::{ExitCode, ExitStatus, Stdio};
+use std::pin::pin;
+use std::process::{ExitCode, Stdio};
 use std::time::Duration;
 
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
@@ -27,6 +28,8 @@ const MEMORY: libc::rlim_t = 512 << 20;
 /// For one file: its time of processor, in seconds, then how long the disk may keep it waiting.
 const COMPUTING: libc::rlim_t = 10;
 const WAITING: Duration = Duration::from_secs(30);
+/// With this much of processor during that wait, it computes on a slow machine: its own limit will end it.
+const AT_WORK: Duration = Duration::from_secs(1);
 
 const NOT_STARTED: &str =
     "The reading of the tags does not start: look at the memory left, then start the server again.";
@@ -130,27 +133,49 @@ impl Reader {
                 Some(running) => running,
                 None => Running::start(&self.program).await?,
             };
-            match tokio::time::timeout(WAITING, running.ask(file)).await {
+            let process = running.child.id();
+            let answer = {
+                let mut asking = pin!(running.ask(file));
+                loop {
+                    let before = process.and_then(computed_by);
+                    let answer = tokio::time::timeout(WAITING, &mut asking).await;
+                    let after = process.and_then(computed_by);
+                    let computed = after
+                        .unwrap_or_default()
+                        .saturating_sub(before.unwrap_or_default());
+                    if answer.is_ok() || computed < AT_WORK {
+                        break answer;
+                    }
+                }
+            };
+            match answer {
                 Ok(Some(answer)) => {
                     let reading = serde_json::from_str(&answer)
                         .map_err(|error| Failure::new(NOT_STARTED, error))?;
                     self.running = Some(running);
                     return Ok((reading, answer.len()));
                 }
-                // It did not compute all that time, or it would be dead: it is the disk.
+                // It did not compute all that time: it is the disk.
                 Err(_) => return Ok((Err(Failed::Because(Reason::Refused)), 0)),
                 Ok(None) => {
                     let ended = running.child.wait().await;
                     let ended = ended.map_err(|error| Failure::new(NOT_STARTED, error))?;
-                    if asked_to_stop(ended) {
-                        return Err(Failure::new(
-                            "The reading of the tags was stopped from the outside: nothing to do, it is tried again.",
-                            ended,
-                        ));
-                    }
+                    let reason = match ended.signal() {
+                        // By the system that stops, for example: no file does that.
+                        Some(libc::SIGTERM | libc::SIGINT | libc::SIGHUP) => {
+                            return Err(Failure::new(
+                                "The reading of the tags was stopped from the outside: nothing to do, it is tried again.",
+                                ended,
+                            ));
+                        }
+                        // None of the limits above does that. The memory of the machine is missing, and whose fault
+                        // it is, nobody knows.
+                        Some(libc::SIGKILL) => Reason::Refused,
+                        _ => Reason::TooLarge,
+                    };
                     // After other files, it may be what they left. Alone, it is this one.
                     if fresh {
-                        return Ok((Err(Failed::Because(Reason::TooLarge)), 0));
+                        return Ok((Err(Failed::Because(reason)), 0));
                     }
                 }
             }
@@ -158,12 +183,14 @@ impl Reader {
     }
 }
 
-/// By the system that stops, for example: no file does that.
-fn asked_to_stop(ended: ExitStatus) -> bool {
-    matches!(
-        ended.signal(),
-        Some(libc::SIGTERM | libc::SIGINT | libc::SIGHUP)
-    )
+/// The time of processor that this process took. The system counts it in hundredths of a second.
+fn computed_by(process: u32) -> Option<Duration> {
+    let said = std::fs::read_to_string(format!("/proc/{process}/stat")).ok()?;
+    // Its name is between parentheses, and can hold any of them. Then the 12th and the 13th: for itself, and in
+    // the system for it.
+    let numbers = said.rsplit_once(") ")?.1.split(' ');
+    let hundredths = numbers.skip(11).take(2).map(|it| it.parse::<u64>().ok());
+    Some(Duration::from_millis(10 * hundredths.sum::<Option<u64>>()?))
 }
 
 impl Running {

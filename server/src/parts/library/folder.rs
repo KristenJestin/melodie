@@ -74,14 +74,6 @@ impl Root {
     pub fn is_still_there(&self) -> bool {
         Root::open(&self.path).is_ok_and(|now| (now.disk, now.number) == (self.disk, self.number))
     }
-
-    /// The system says that this file is not there. When it says nothing, nobody knows.
-    pub fn lacks(&self, file: &Path) -> bool {
-        match std::fs::symlink_metadata(self.path.join(file)) {
-            Ok(metadata) => !metadata.is_file(),
-            Err(error) => matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory),
-        }
-    }
 }
 
 /// A walk through the folder, that can stop between two folders and go on.
@@ -90,7 +82,8 @@ pub struct Walk {
     folders: Vec<PathBuf>,
     pub found: Vec<Found>,
     pub left_out: Vec<(PathBuf, Reason)>,
-    /// Those that could not be listed, or even looked at: nobody knows what they are or what is in them.
+    /// Those that could not be listed, or even looked at, one that went away since its parent was listed too:
+    /// nobody knows what they are or what is in them. The next walk will.
     pub closed: HashSet<PathBuf>,
 }
 
@@ -120,9 +113,7 @@ impl Walk {
             return false;
         };
         match self.list(&folder) {
-            // Removed since its parent was listed.
-            Err(error) if error.kind() == ErrorKind::NotFound && folder != Path::new("") => {}
-            Err(_) => self.close(folder, Reason::Folder),
+            Err(error) => self.close(folder, &error, Reason::Folder),
             Ok(()) => {}
         }
         true
@@ -138,7 +129,7 @@ impl Walk {
             let kind = match entry.file_type() {
                 Ok(kind) => kind,
                 Err(error) => {
-                    self.not_seen(path, &error);
+                    self.close(path, &error, Reason::Refused);
                     continue;
                 }
             };
@@ -159,7 +150,7 @@ impl Walk {
                 let stamp = match entry.metadata() {
                     Ok(metadata) => Stamp::of(&metadata),
                     Err(error) => {
-                        self.not_seen(path, &error);
+                        self.close(path, &error, Reason::Refused);
                         continue;
                     }
                 };
@@ -195,15 +186,12 @@ impl Walk {
         }
     }
 
-    /// One that was listed, and that the system then refuses to describe. It does not stop the others.
-    fn not_seen(&mut self, path: PathBuf, error: &std::io::Error) {
-        if error.kind() != ErrorKind::NotFound {
-            self.close(path, Reason::Refused);
+    /// One that the system does not describe. It does not stop the others. Not said when it is only gone, nor for
+    /// the music folder itself, which has its alert.
+    fn close(&mut self, path: PathBuf, error: &std::io::Error, reason: Reason) {
+        if error.kind() != ErrorKind::NotFound && path != Path::new("") {
+            self.leave_out(path.clone(), reason);
         }
-    }
-
-    fn close(&mut self, path: PathBuf, reason: Reason) {
-        self.leave_out(path.clone(), reason);
         self.closed.insert(path);
     }
 

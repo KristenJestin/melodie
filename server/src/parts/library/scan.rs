@@ -55,7 +55,7 @@ struct Plan {
     unreadable: usize,
     /// As they were, and marked missing until now.
     back: Vec<Uuid>,
-    gone: Vec<(PathBuf, Uuid)>,
+    gone: Vec<Uuid>,
     left_out: Vec<(PathBuf, Reason)>,
 }
 
@@ -170,16 +170,11 @@ impl Plan {
     }
 
     async fn finish(&self, database: &PgPool) -> Result<(), sqlx::Error> {
-        // Asked again to the disk, one by one: it may have gone away while the folder was listed or read.
-        let gone = self.gone.iter().filter(|(path, _)| match &self.root {
-            Some(root) => root.lacks(path),
-            None => true,
-        });
-        let gone: Vec<Uuid> = gone.map(|(_, id)| *id).collect();
+        // The disk may have gone away while the tags were read.
         if self
             .root
             .as_ref()
-            .is_some_and(|root| !root.is_still_there() && self.present == usize::MAX)
+            .is_some_and(|root| !root.is_still_there())
         {
             let present = self.present as i32;
             is_whole(database, Some("absent"), present, present, false).await?;
@@ -191,22 +186,10 @@ impl Plan {
             .execute(&mut *change)
             .await?;
         sqlx::query("update files set missing_since = now() where id = any($1)")
-            .bind(&gone)
+            .bind(&self.gone)
             .execute(&mut *change)
             .await?;
-        sqlx::query("delete from left_out")
-            .execute(&mut *change)
-            .await?;
-        let (paths, reasons): (Vec<Vec<u8>>, Vec<&str>) = self
-            .left_out
-            .iter()
-            .map(|(path, reason)| (path.as_os_str().as_encoded_bytes().to_vec(), reason.name()))
-            .unzip();
-        sqlx::query("insert into left_out select * from unnest($1::bytea[], $2::text[])")
-            .bind(paths)
-            .bind(reasons)
-            .execute(&mut *change)
-            .await?;
+        save_left_out(&mut change, &self.left_out).await?;
         // What was missing from it was accepted, or this pass would not be here.
         sqlx::query(
             "update folder_alerts set ended_at = now() where ended_at is null and state = 'incomplete'",
@@ -218,12 +201,32 @@ impl Plan {
             files = self.files,
             read = self.to_read.len(),
             unreadable = self.unreadable,
-            missing = gone.len(),
+            missing = self.gone.len(),
             back = self.back.len(),
             "the music folder is scanned"
         );
         Ok(())
     }
+}
+
+/// In place of those of the last scan.
+async fn save_left_out(
+    change: &mut PgConnection,
+    left_out: &[(PathBuf, Reason)],
+) -> Result<(), sqlx::Error> {
+    sqlx::query("delete from left_out")
+        .execute(&mut *change)
+        .await?;
+    let (paths, reasons): (Vec<Vec<u8>>, Vec<&str>) = left_out
+        .iter()
+        .map(|(path, reason)| (path.as_os_str().as_encoded_bytes().to_vec(), reason.name()))
+        .unzip();
+    sqlx::query("insert into left_out select * from unnest($1::bytea[], $2::text[])")
+        .bind(paths)
+        .bind(reasons)
+        .execute(&mut *change)
+        .await?;
+    Ok(())
 }
 
 fn is_full(files: usize, bytes: usize, elapsed: Duration) -> bool {
@@ -251,8 +254,10 @@ async fn plan(
         known.insert(from_bytes(row.try_get("path")?), file);
     }
 
-    let (root, found, left_out, closed) = match walk.filter(Walk::is_good) {
-        Some(walk) => (Some(walk.root), walk.found, walk.left_out, walk.closed),
+    let there = walk.as_ref().filter(|walk| walk.root.is_still_there());
+    let left_out = there.map(|walk| walk.left_out.clone());
+    let (root, found, closed) = match walk.filter(Walk::is_good) {
+        Some(walk) => (Some(walk.root), walk.found, walk.closed),
         None => Default::default(),
     };
     let files = found.len();
@@ -270,9 +275,8 @@ async fn plan(
     }
     let unseen = |path: &PathBuf| path.ancestors().any(|folder| closed.contains(folder));
     let absent = known.into_iter().filter(|(_, file)| !file.missing);
-    let (hidden, gone): (Vec<_>, Vec<_>) = absent
-        .map(|(path, file)| (path, file.id))
-        .partition(|(path, _)| unseen(path));
+    let (hidden, gone): (Vec<_>, Vec<_>) = absent.partition(|(path, _)| unseen(path));
+    let gone: Vec<Uuid> = gone.into_iter().map(|(_, file)| file.id).collect();
 
     let state = if root.is_none() {
         Some("absent")
@@ -285,6 +289,12 @@ async fn plan(
     };
     let (count, of) = (gone.len() as i32, present as i32);
     if !is_whole(database, state, count, of, !hidden.is_empty()).await? {
+        // What this pass met is said all the same: a folder that cannot be listed may be what holds the alert.
+        if let Some(left_out) = left_out {
+            let mut change = database.begin().await?;
+            save_left_out(&mut change, &left_out).await?;
+            change.commit().await?;
+        }
         return Ok(None);
     }
     Ok(Some(Plan {
@@ -297,7 +307,7 @@ async fn plan(
         unreadable: 0,
         back,
         gone,
-        left_out,
+        left_out: left_out.unwrap_or_default(),
     }))
 }
 
@@ -342,7 +352,7 @@ impl Known {
 /// begins not to be, and once when it is over.
 ///
 /// `unsure`: files that were there are in a folder that cannot be listed. That does not begin an alert, and does
-/// not end one.
+/// not end one: the folder is then `incomplete`, even with no file gone.
 async fn is_whole(
     database: &PgPool,
     state: Option<&'static str>,
@@ -355,9 +365,9 @@ async fn is_whole(
         sqlx::query_as("select id, confirmed from folder_alerts where ended_at is null for update")
             .fetch_optional(&mut *change)
             .await?;
+    let state = state.or((unsure && open.is_some()).then_some("incomplete"));
     let whole = match (state, open) {
         (None, None) => true,
-        (None, Some((_, confirmed))) if unsure && confirmed.is_none_or(|most| gone > most) => false,
         (None, Some((id, _))) => {
             sqlx::query("update folder_alerts set ended_at = now() where id = $1")
                 .bind(id)
@@ -374,8 +384,7 @@ async fn is_whole(
                 .await?;
             false
         }
-        (Some(_), Some((_, Some(confirmed)))) if gone <= confirmed => true,
-        (Some(state), Some((id, _))) => {
+        (Some(state), Some((id, confirmed))) => {
             sqlx::query("update folder_alerts set state = $2, gone = $3, known = $4 where id = $1")
                 .bind(id)
                 .bind(state)
@@ -383,7 +392,7 @@ async fn is_whole(
                 .bind(known)
                 .execute(&mut *change)
                 .await?;
-            false
+            confirmed.is_some_and(|most| gone <= most)
         }
     };
     change.commit().await?;
@@ -394,7 +403,7 @@ async fn is_whole(
             known,
             "the music folder is absent, empty or incomplete: nothing is changed"
         ),
-        (None, Some(_)) if whole => tracing::info!("the music folder is back"),
+        (None, Some(_)) => tracing::info!("the music folder is back"),
         _ => {}
     }
     Ok(whole)

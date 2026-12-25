@@ -224,7 +224,8 @@ talk: a like or a playlist edit made in one does not reach the other.
   the system refused is tried at each scan: its rights can change without it.
 - **No file can stop the server.** The tags are read by a process of its own, the same program, that serves one file after
   the other within 512 MB of memory and 10 s of computing for a file. One that passes them, or kills this process, is
-  `too_large`, and is read again only once it changes. One that the disk does not give in 30 s is `refused`.
+  `too_large`, and is read again only once it changes. It is `refused`, and tried again at each scan, when the disk does not
+  give it in 30 s, or when the system kills this process, which it does when the memory of the machine is missing.
 - **Every tag is kept**, known or not, within limits: 64 KB for a value, 256 KB and 1,000 tags for a file, 500 characters
   for a name or a title. Of what is not text, only the name is kept. The name is the one the file gives, except the old ones
   that became others: the frames of ID3v2.2 and 2.3 are under their name of ID3v2.4 (`TYER`, `TDAT` and `TIME` make one
@@ -238,7 +239,8 @@ talk: a like or a playlist edit made in one does not reach the other.
   the number of files gone. If more are gone by then, it has to be confirmed again.
 - **A disk that fails is not music that is gone.** When the folder gives nothing that can be read, or goes away during the
   scan, it is `absent`. Files in a folder that cannot be listed are not counted as gone, and an alert is not over while some
-  are. A file is marked missing only once the system says that it is not there.
+  are: `incomplete`, even with 0 file gone. That folder is among the unreadable ones, and an `admin` who confirms goes on
+  without it: its files are kept as they were.
 - **Probable duplicates**: the same MusicBrainz release-track id, else the same title, artist, album, disc and number.
 
 ### Reading the audio on a device

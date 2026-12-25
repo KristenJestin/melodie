@@ -25,7 +25,7 @@ pub enum Reason {
     Damaged,
     /// Reading its tags takes more memory or more time than what is accepted. Read again once it changes.
     TooLarge,
-    /// The system does not give it: its rights, or the disk. Tried again at each scan.
+    /// The system does not give it: its rights, the disk, or no memory left. Tried again at each scan.
     Refused,
     /// Music of a format that is not read.
     Unsupported,

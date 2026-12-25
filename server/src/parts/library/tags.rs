@@ -248,6 +248,13 @@ fn parse<R: Read + Seek>(
         Some(FileType::Flac) => {
             let file = FlacFile::read_from(reader, as_written)?;
             raw.vorbis(file.vorbis_comments());
+            // One before the sound, which some programs write: read again, with its old names understood.
+            let file = if file.id3v2().is_some() {
+                reader.seek(SeekFrom::Start(0))?;
+                FlacFile::read_from(reader, options)?
+            } else {
+                file
+            };
             raw.id3(file.id3v2());
             ("flac", file.into())
         }
