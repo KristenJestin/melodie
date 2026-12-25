@@ -27,8 +27,8 @@ const Door = () => {
     if (account.known()) return "in"
     const failure = account.failure()
     if (failure) return signedOut(failure) ? "out" : unreachable(failure) ? "gone" : "failed"
-    // Asked again after a failure: it stays shown until there is an answer.
-    return before === "gone" || before === "failed" ? before : "starting"
+    // Asked again after a refusal or a failure: what is shown stays until there is an answer.
+    return before && before !== "in" ? before : "starting"
   })
   return (
     <Switch>

@@ -58,8 +58,12 @@ export async function signOut() {
   await queries.resetQueries()
 }
 
-/** To the login provider. Waits as long as the page is there, and no longer if the browser brings it back. */
+/** To the login provider. Waits until the page is left, or brought back by the browser. Nothing tells everywhere that
+ *  the person stopped it: after 10 s they can ask again. */
 export function signIn() {
   location.assign("/v1/sign-in")
-  return new Promise<void>((back) => addEventListener("pageshow", () => back(), { once: true }))
+  return new Promise<void>((back) => {
+    addEventListener("pageshow", () => back(), { once: true })
+    setTimeout(back, 10_000)
+  })
 }
