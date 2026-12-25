@@ -1,0 +1,62 @@
+# The flaws published since the lockfiles were last changed: each week, on `dev`, the default branch. They go
+# to one issue of the milestone Feedback and stop nothing. The run itself is red only when it could not look.
+name: dependencies-weekly
+
+on:
+  schedule:
+    - cron: '23 5 * * 1'
+  workflow_dispatch:
+
+permissions: {}
+
+# Two runs at once would open two issues.
+concurrency:
+  group: dependencies-weekly
+
+jobs:
+  look:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    outputs:
+      found: ${{ steps.check.outputs.found }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        timeout-minutes: 5
+        with:
+          persist-credentials: false
+      - name: Install the tools
+        timeout-minutes: 5
+        run: |
+          .github/dependencies/install.sh "$RUNNER_TEMP/tools"
+          echo "$RUNNER_TEMP/tools" >> "$GITHUB_PATH"
+      - name: Look for known flaws
+        id: check
+        timeout-minutes: 10
+        run: |
+          code=0
+          .github/dependencies/check.sh > "$RUNNER_TEMP/found" || code=$?
+          cat "$RUNNER_TEMP/found"
+          if [ "$code" -gt 1 ]; then exit "$code"; fi
+          end=$(uuidgen)
+          { echo "found<<$end"; cat "$RUNNER_TEMP/found"; echo "$end"; } >> "$GITHUB_OUTPUT"
+
+  # Apart: the only job that may write, and it runs no tool of a third party.
+  issue:
+    needs: look
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        timeout-minutes: 5
+        with:
+          persist-credentials: false
+      - name: Open, update or close the issue
+        timeout-minutes: 5
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          FOUND: ${{ needs.look.outputs.found }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: .github/dependencies/issue.sh <<< "$FOUND"
