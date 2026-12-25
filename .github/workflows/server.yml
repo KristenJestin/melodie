@@ -11,7 +11,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         timeout-minutes: 5
-      - run: .github/packages/install.sh --no-install-recommends ffmpeg melodie-no-such-package
+      - run: .github/packages/install.sh --no-install-recommends ffmpeg
         timeout-minutes: 10
       - run: rustup component add rustfmt clippy
         timeout-minutes: 5
