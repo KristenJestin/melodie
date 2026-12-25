@@ -34,6 +34,7 @@ async fn start(database: &Database, part: Part) -> Result<Server, Error> {
             collector: None,
         },
         login: None,
+        music: None,
     };
     let mut parts = parts::all();
     parts.push(part);

@@ -241,6 +241,7 @@ impl Running {
                 collector: None,
             },
             login: None,
+            music: None,
         };
         let server = Server::start(config, parts, Arc::new(Invented))
             .await
