@@ -698,6 +698,171 @@ async fn a_job_done_during_a_stop_is_not_done_again() {
     assert_eq!(left, expected);
 }
 
+/// The same when the batch of the other is cut: what is finished does not wait for it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_job_done_during_a_stop_that_cuts_another_is_not_done_again() {
+    let (database, pool) = database().await;
+    let server = Running::start(&database).await;
+    for (batches, ms) in [(1, 1000), (2, 9000)] {
+        let job = Outside {
+            batches,
+            ms,
+            fails: false,
+            done: 0,
+        };
+        ask_for(&pool, job).await;
+    }
+    wait(&pool, "select count(*) = 2 from begun").await;
+    server.stop().await;
+    let left: Vec<(String, i32)> =
+        sqlx::query_as("select status, attempts from apalis.jobs order by status")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    let expected = [("Done".to_owned(), 1), ("Pending".to_owned(), 0)];
+    assert_eq!(left, expected);
+}
+
+/// Not even for a moment: a server that dies at that moment would leave it so.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stop_never_writes_a_job_as_failed() {
+    let (database, pool) = database().await;
+    let server = Running::start(&database).await;
+    sqlx::raw_sql(
+        "create table failed (job text);
+         create function note_failed() returns trigger language plpgsql as
+             $$ begin insert into failed values (new.id); return new; end $$;
+         create trigger note_failed after update on apalis.jobs
+             for each row when (new.status = 'Failed') execute function note_failed();",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let job = Counting {
+        batches: 60,
+        ms: 1000,
+    };
+    ask_for(&pool, job).await;
+    wait(&pool, "select count(*) = 1 from begun").await;
+    server.stop().await;
+    let failed = count(&pool, "select count(*) from failed").await;
+    assert_eq!(failed, 0, "the stop passed for a failure");
+    wait(&pool, "select status = 'Pending' from apalis.jobs").await;
+}
+
+/// Whoever stops the server may lose patience and kill it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_server_killed_during_its_stop_does_not_cost_a_try() {
+    let (database, pool) = database().await;
+    let mut first = process(&database);
+    first.address();
+    let job = Counting {
+        batches: 2,
+        ms: 60_000,
+    };
+    ask_for(&pool, job).await;
+    wait(&pool, "select count(*) = 1 from begun").await;
+    first.terminate();
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    drop(first);
+
+    let mut second = process(&database);
+    second.address();
+    wait(&pool, "select count(*) = 2 from begun").await;
+    let attempts = count(&pool, "select attempts::bigint from apalis.jobs").await;
+    assert_eq!(attempts, 0, "the stop cost a try");
+}
+
+/// A version with fewer retries does not take back those a job was promised.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_job_keeps_the_tries_it_was_asked_with() {
+    let (database, pool) = database().await;
+    Running::start(&database).await.stop().await;
+    ask_for(&pool, Failing).await;
+    // As a version that gave it six tries would leave it after three.
+    sqlx::query("update apalis.jobs set attempts = 3, max_attempts = 6")
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    let server = Running::start(&database).await;
+    wait(&pool, "select status = 'Killed' from apalis.jobs").await;
+    let tries = count(&pool, "select count(*) from begun").await;
+    assert_eq!(tries, 3, "the three tries left");
+    let jobs = listed(server.address).await;
+    assert_eq!(jobs[0]["state"], "given_up", "{jobs:?}");
+    assert_eq!(jobs[0]["attempts"], 6, "{jobs:?}");
+    assert_eq!(jobs[0]["reason"], REASON, "{jobs:?}");
+    server.stop().await;
+}
+
+/// The database goes away during the last try, and is still away when the job is given back.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_database_that_fails_does_not_cost_the_last_try() {
+    let (database, pool) = database().await;
+    Running::start(&database).await.stop().await;
+    let job = Counting {
+        batches: 2,
+        ms: 6000,
+    };
+    ask_for(&pool, job).await;
+    sqlx::query("update apalis.jobs set attempts = max_attempts - 1")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let mut server = process(&database);
+    server.address();
+    wait(&pool, "select count(*) = 1 from begun").await;
+    sqlx::raw_sql(
+        "begin; alter table apalis.workers rename to away; alter table apalis.jobs rename to gone; commit",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    server.says("are not given back");
+    sqlx::raw_sql(
+        "begin; alter table apalis.away rename to workers; alter table apalis.gone rename to jobs; commit",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    wait(
+        &pool,
+        "select status in ('Done', 'Killed') from apalis.jobs",
+    )
+    .await;
+    let status: String = sqlx::query_scalar("select status from apalis.jobs")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(status, "Done", "given up though the server never stopped");
+}
+
+/// The batch that outlived its worker has the same time to finish as the others.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stop_after_a_failure_of_the_database_still_finishes_the_batch() {
+    let (database, pool) = database().await;
+    let mut server = process(&database);
+    server.address();
+    let job = Counting {
+        batches: 2,
+        ms: 9000,
+    };
+    ask_for(&pool, job).await;
+    wait(&pool, "select count(*) = 1 from begun").await;
+    // The next heartbeat fails, at most 5 s from now.
+    sqlx::query("alter table apalis.workers rename to away")
+        .execute(&pool)
+        .await
+        .unwrap();
+    server.says("it starts again");
+    server.terminate();
+    let (status, said) = server.end();
+    assert!(status.success(), "{said}");
+    let kept = count(&pool, "select count(*) from kept").await;
+    assert_eq!(kept, 1, "the batch was cut:\n{said}");
+}
+
 /// What a job was asked for may be a title or an address.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_job_that_cannot_be_read_is_given_up_and_its_content_is_not_logged() {
