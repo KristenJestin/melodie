@@ -1,0 +1,192 @@
+//! What tells a sound from another: the hash of its packets, as they are in the file, without its tags. The
+//! program `ffmpeg` takes them out of the file, and decodes nothing.
+//!
+//! **Untrusted input**, as for the tags. `ffmpeg` runs under this same program, started with an argument, which
+//! sets its limits, opens the file and becomes it. It is given an open file and no other way to read: what a
+//! file says of another one, or of an address, leads nowhere.
+
+use std::ffi::{OsStr, OsString};
+use std::io::ErrorKind;
+use std::os::unix::process::{CommandExt, ExitStatusExt};
+use std::path::Path;
+use std::pin::pin;
+use std::process::{ExitCode, Stdio};
+use std::time::{Duration, Instant};
+
+use tokio::process::Command;
+
+use super::folder::Stamp;
+use super::problems::Reason;
+use super::reader::{WAITING, computed_by, set};
+use super::tags::{self, Failed};
+use crate::parts::jobs::Failure;
+
+/// What starts the program as a reader of this sound, and not as a server.
+pub const ARGUMENT: &str = "read-sound";
+
+/// The version of what is done here. Raised, every file is hashed again.
+pub const METHOD: i32 = 1;
+
+/// All of its memory, in bytes: its libraries alone take a third of it.
+const MEMORY: libc::rlim_t = 1 << 30;
+/// Its time of processor. It is enough for 6 GB on a slow machine.
+const COMPUTING: Duration = Duration::from_secs(60);
+/// How often it is looked at.
+const LOOK: Duration = Duration::from_millis(500);
+/// The music that plays goes first. The system gives the disk in the same order.
+const NICENESS: libc::c_int = 10;
+
+/// What it says when it does not become `ffmpeg`.
+const GONE: &str = "gone";
+const REFUSED: &str = "refused";
+const NO_FFMPEG: &str = "no ffmpeg";
+
+const NOT_STARTED: &str = "The program ffmpeg does not start: check that it is installed and look at the memory left, then try again.";
+
+/// The names that `ffmpeg` gives to the formats that are read. Not its lists of files.
+const FORMATS: &str = "aac,aiff,flac,mov,mp3,ogg,wav,wv";
+
+/// The program as a reader of this file. It only comes back when it fails.
+pub fn serve(file: Option<OsString>) -> ExitCode {
+    println!("{}", become_ffmpeg(Path::new(&file.unwrap_or_default())));
+    ExitCode::FAILURE
+}
+
+fn become_ffmpeg(file: &Path) -> &'static str {
+    // The first to go when the memory of the machine is missing. Not allowed everywhere, and not needed.
+    let _ = std::fs::write("/proc/self/oom_score_adj", "1000");
+    // SAFETY: neither takes a pointer. The second ends this process with the server, even one that is killed.
+    unsafe {
+        libc::setpriority(libc::PRIO_PROCESS, 0, NICENESS);
+        libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL as libc::c_ulong);
+    }
+    if set(libc::RLIMIT_AS, MEMORY)
+        .and_then(|()| set(libc::RLIMIT_CORE, 0))
+        .is_err()
+    {
+        return NO_FFMPEG;
+    }
+    let file = match tags::open(file) {
+        Ok(file) => file,
+        Err(Failed::Gone) => return GONE,
+        Err(Failed::Because(_)) => return REFUSED,
+    };
+    std::process::Command::new("ffmpeg")
+        .args(["-nostdin", "-v", "quiet", "-protocol_whitelist", "fd"])
+        // `fd:` is the standard input.
+        .args(["-format_whitelist", FORMATS, "-i", "fd:"])
+        .args(["-map", "0:a:0", "-c", "copy"])
+        .args(["-f", "streamhash", "-hash", "sha256", "pipe:1"])
+        .stdin(file)
+        .exec();
+    NO_FFMPEG
+}
+
+/// The hash of the sound of this file, in hexadecimal. `Gone` when it is not the one with this stamp any more:
+/// the next scan will say what it is.
+pub async fn hash(
+    program: &Path,
+    file: &Path,
+    stamp: Stamp,
+) -> Result<Result<String, Failed>, Failure> {
+    let is_the_same = || Stamp::read(file).map(|now| now == stamp);
+    match is_the_same() {
+        Ok(true) => {}
+        Err(error) if !matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => {
+            return Ok(Err(Failed::Because(Reason::Refused)));
+        }
+        _ => return Ok(Err(Failed::Gone)),
+    }
+    let hashed = run(program, file).await?;
+    // It may have been written during the reading.
+    Ok(match is_the_same() {
+        Ok(true) => hashed,
+        _ => Err(Failed::Gone),
+    })
+}
+
+async fn run(program: &Path, file: &Path) -> Result<Result<String, Failed>, Failure> {
+    let not_started = |error: std::io::Error| Failure::new(NOT_STARTED, error);
+    let child = Command::new(program)
+        .arg(ARGUMENT)
+        .arg(file)
+        // The secrets of the server are not for it.
+        .env_clear()
+        .envs(std::env::var_os("PATH").map(|path| (OsStr::new("PATH"), path)))
+        // One for each thread takes much of the memory it may have.
+        .env("MALLOC_ARENA_MAX", "1")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        // A Ctrl-C in a terminal is for the server.
+        .process_group(0)
+        .kill_on_drop(true)
+        .spawn()
+        .map_err(not_started)?;
+    let process = child.id();
+    // Dropped before its end, it kills the process. The limit of time is not one of the system: `ffmpeg` takes
+    // its signal for an order to finish, and gives the hash of what it has read.
+    let mut ending = pin!(child.wait_with_output());
+    let (mut computed, mut since) = (Duration::ZERO, Instant::now());
+    let ended = loop {
+        if let Ok(ended) = tokio::time::timeout(LOOK, &mut ending).await {
+            break ended.map_err(not_started)?;
+        }
+        let now = process.and_then(computed_by).unwrap_or_default();
+        if now >= COMPUTING {
+            return Ok(Err(Failed::Because(Reason::TooLarge)));
+        }
+        if now > computed {
+            (computed, since) = (now, Instant::now());
+        } else if since.elapsed() > WAITING {
+            // It is the disk.
+            return Ok(Err(Failed::Because(Reason::Refused)));
+        }
+    };
+    let said = String::from_utf8_lossy(&ended.stdout);
+    let last = said.lines().next_back().unwrap_or_default();
+    let reason = match (last, ended.status.code(), ended.status.signal()) {
+        (NO_FFMPEG, ..) => return Err(Failure::new(NOT_STARTED, "it is not found, or refused")),
+        (GONE, ..) => return Ok(Err(Failed::Gone)),
+        (REFUSED, ..) => Reason::Refused,
+        (last, Some(0), _) => match sum(last) {
+            Some(sum) => return Ok(Ok(sum)),
+            None => Reason::Damaged,
+        },
+        // 255: it was asked to stop from the outside, as by the signals below. No file does that.
+        (_, Some(255), _)
+        | (_, _, Some(libc::SIGKILL | libc::SIGTERM | libc::SIGINT | libc::SIGHUP)) => {
+            Reason::Refused
+        }
+        _ => Reason::Damaged,
+    };
+    Ok(Err(Failed::Because(reason)))
+}
+
+/// The hash in a line like `0, 3211, 4235ce…`: the stream, its size, its hash. Without any sound, all the files
+/// would have the same.
+fn sum(line: &str) -> Option<String> {
+    let mut parts = line.split(',').map(str::trim);
+    let (_, size, sum) = (parts.next()?, parts.next()?, parts.next()?);
+    let size: u64 = size.parse().ok()?;
+    let whole = sum.len() == 64 && sum.bytes().all(|it| it.is_ascii_hexdigit());
+    (size > 0 && whole).then(|| sum.to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_hash_of_a_sound_is_taken() {
+        let hash = "4235ceade3dcc6091f2d44928c195cbd33d9b027946d246eaf74647ce4b7c915";
+        assert_eq!(
+            sum(&format!("0,        3211, {hash}")).as_deref(),
+            Some(hash)
+        );
+        assert_eq!(sum(&format!("0,           0, {hash}")), None);
+        for line in ["", "#stream#, size, hash", "0, 3211, 4235"] {
+            assert_eq!(sum(line), None, "{line:?}");
+        }
+    }
+}

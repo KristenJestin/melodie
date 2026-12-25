@@ -2,7 +2,7 @@
 //! makes the library panic is a damaged file. What it costs to read is bounded by `reader`, which runs this.
 
 use std::error::Error;
-use std::fs::OpenOptions;
+use std::fs::{File, OpenOptions};
 use std::io::{BufReader, ErrorKind, Read, Seek, SeekFrom};
 use std::os::unix::fs::OpenOptionsExt;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -111,6 +111,11 @@ pub enum Failed {
 
 /// Reads the tags and what the sound is made of, never the sound itself.
 pub fn read(path: &Path) -> Result<Reading, Failed> {
+    read_from(open(path)?, path).map_err(Failed::Because)
+}
+
+/// A file of the music folder, for reading alone.
+pub fn open(path: &Path) -> Result<File, Failed> {
     // `O_NOFOLLOW`: it was a file when the folder was listed, it may be a link since. `O_NONBLOCK`: or a pipe.
     let file = OpenOptions::new()
         .read(true)
@@ -123,7 +128,7 @@ pub fn read(path: &Path) -> Result<Reading, Failed> {
     if !file.metadata().is_ok_and(|metadata| metadata.is_file()) {
         return Err(Failed::Gone);
     }
-    read_from(file, path).map_err(Failed::Because)
+    Ok(file)
 }
 
 fn read_from(file: impl Read + Seek, path: &Path) -> Result<Reading, Reason> {

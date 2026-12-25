@@ -34,30 +34,13 @@
         ],
         "type": "object"
       },
-      "Duplicate": {
-        "properties": {
-          "path": {
-            "description": "From the music folder.",
-            "type": "string"
-          },
-          "track": {
-            "format": "uuid",
-            "type": "string"
-          }
-        },
-        "required": [
-          "path",
-          "track"
-        ],
-        "type": "object"
-      },
       "Duplicates": {
         "properties": {
           "groups": {
             "description": "Files that are probably the same track. 500 groups at most, of 100 files at most.",
             "items": {
               "items": {
-                "$ref": "#/components/schemas/Duplicate"
+                "$ref": "#/components/schemas/TrackFile"
               },
               "type": "array"
             },
@@ -325,12 +308,16 @@
           },
           "unreadable": {
             "$ref": "#/components/schemas/Unreadable"
+          },
+          "undecided": {
+            "$ref": "#/components/schemas/Undecided"
           }
         },
         "required": [
           "missing",
           "unreadable",
-          "duplicates"
+          "duplicates",
+          "undecided"
         ],
         "type": "object"
       },
@@ -366,6 +353,72 @@
         "required": [
           "email",
           "role"
+        ],
+        "type": "object"
+      },
+      "TrackFile": {
+        "properties": {
+          "path": {
+            "description": "From the music folder.",
+            "type": "string"
+          },
+          "track": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "track"
+        ],
+        "type": "object"
+      },
+      "Undecided": {
+        "description": "The new files that could be one of those that are gone, when nothing says which. Each is a new track.",
+        "properties": {
+          "files": {
+            "description": "500 at most.",
+            "items": {
+              "$ref": "#/components/schemas/UndecidedFile"
+            },
+            "type": "array"
+          },
+          "total": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "total",
+          "files"
+        ],
+        "type": "object"
+      },
+      "UndecidedFile": {
+        "properties": {
+          "candidates": {
+            "description": "Those that it could be and that are still missing, 10 at most.",
+            "items": {
+              "$ref": "#/components/schemas/TrackFile"
+            },
+            "type": "array"
+          },
+          "path": {
+            "description": "From the music folder.",
+            "type": "string"
+          },
+          "track": {
+            "description": "Null while it cannot be read.",
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "path",
+          "candidates"
         ],
         "type": "object"
       },

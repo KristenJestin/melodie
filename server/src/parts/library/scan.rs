@@ -1,10 +1,10 @@
-//! The scan of the music folder: one pass for each job. It lists everything and checks that the folder is whole,
-//! then reads the new and the changed files by batches, and marks the missing ones last.
+//! The scan of the music folder: one pass for each job. It lists everything, recognises the files that moved, checks
+//! that the folder is whole, then reads the new and the changed files by batches, and marks the missing ones last.
 //!
 //! What is left to do is what differs between the folder and the database: a pass that was cut begins again by
 //! the list, and does not open again what it already saved. No file is ever opened for writing.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -13,9 +13,12 @@ use sqlx::{PgConnection, PgPool, Row};
 use uuid::Uuid;
 
 use super::folder::{Found, Root, Stamp, Walk, from_bytes};
+use super::hashes::ask_for_hashes;
 use super::problems::Reason;
 use super::reader::Reader;
+use super::recognise::{self, Arrival, Candidate, Ids, Kept, Verdict};
 use super::save::save;
+use super::sound;
 use super::tags::{self, Failed, METHOD};
 use crate::parts::App;
 use crate::parts::jobs::{self, Batch, Failure, Job, Queue};
@@ -37,6 +40,7 @@ enum Step {
     #[default]
     Beginning,
     Listing(Walk),
+    Recognising(Box<Plan>),
     Reading(Box<Plan>),
 }
 
@@ -44,11 +48,26 @@ enum Step {
 struct Plan {
     /// `None`: it is not there, and an `admin` accepted it.
     root: Option<Root>,
+    /// Whether something is there, good or not.
+    listed: bool,
+    /// Files that were there are in a folder that cannot be listed.
+    unsure: bool,
+    /// The program that reads the files, and the one of its processes that reads the tags.
+    program: PathBuf,
     reader: Reader,
     /// Known and not already missing, before this pass.
     present: usize,
     /// Listed in all, for the log.
     files: usize,
+    /// The files to recognise, that nothing is known of yet, then all the others.
+    waiting: Vec<Arrival>,
+    arrivals: Vec<Arrival>,
+    /// What they can be.
+    candidates: Vec<Candidate>,
+    /// Those of the arrivals whose sound is needed, in their order. `None` until all their tags are read.
+    to_hash: Option<Vec<usize>>,
+    /// How many were recognised at another path, for the log.
+    moved: usize,
     to_read: Vec<Found>,
     /// How many of them were taken.
     taken: usize,
@@ -75,10 +94,10 @@ impl Job for Scan {
                     .await?;
                 match Walk::start(&music.folder) {
                     Some(walk) => self.step = Step::Listing(walk),
-                    None => match plan(&app.database, None, &music.reader).await? {
-                        Some(plan) => self.step = Step::Reading(Box::new(plan)),
-                        None => return Ok(Batch::Done),
-                    },
+                    None => {
+                        let plan = plan(&app.database, None, &music.reader).await?;
+                        return self.begin_reading(Box::new(plan), &app.database).await;
+                    }
                 }
                 Ok(Batch::More {
                     done: 0,
@@ -98,15 +117,28 @@ impl Job for Scan {
                 let Step::Listing(walk) = std::mem::take(&mut self.step) else {
                     unreachable!("it is the step of this branch");
                 };
-                let Some(plan) = plan(&app.database, Some(walk), &music.reader).await? else {
-                    return Ok(Batch::Done);
-                };
-                let total = plan.to_read.len() as u32;
-                self.step = Step::Reading(Box::new(plan));
+                let plan = Box::new(plan(&app.database, Some(walk), &music.reader).await?);
+                if plan.candidates.is_empty() {
+                    return self.begin_reading(plan, &app.database).await;
+                }
+                self.step = Step::Recognising(plan);
                 Ok(Batch::More {
                     done: 0,
-                    total: Some(total),
+                    total: None,
                 })
+            }
+            Step::Recognising(plan) => {
+                if !plan.read_arrivals(&app.database).await? {
+                    let done = plan.arrivals.len();
+                    return Ok(Batch::More {
+                        done: done as u32,
+                        total: Some((done + plan.waiting.len()) as u32),
+                    });
+                }
+                let Step::Recognising(plan) = std::mem::take(&mut self.step) else {
+                    unreachable!("it is the step of this branch");
+                };
+                self.begin_reading(plan, &app.database).await
             }
             Step::Reading(plan) if plan.taken < plan.to_read.len() => {
                 plan.read(&app.database).await?;
@@ -123,7 +155,153 @@ impl Job for Scan {
     }
 }
 
+impl Scan {
+    /// Nothing was changed until here. `Done` when nothing may be.
+    async fn begin_reading(
+        &mut self,
+        mut plan: Box<Plan>,
+        database: &PgPool,
+    ) -> Result<Batch, Failure> {
+        if !plan.begin(database).await? {
+            return Ok(Batch::Done);
+        }
+        let total = plan.to_read.len() as u32;
+        self.step = Step::Reading(plan);
+        Ok(Batch::More {
+            done: 0,
+            total: Some(total),
+        })
+    }
+}
+
 impl Plan {
+    /// Reads what tells which track an arrival is, one more batch of them. `true` when nothing more can be known.
+    async fn read_arrivals(&mut self, database: &PgPool) -> Result<bool, Failure> {
+        let Some(root) = &self.root else {
+            return Ok(true);
+        };
+        let started = Instant::now();
+        let mut read = Vec::new();
+        while !is_full(read.len(), 0, started.elapsed()) {
+            let Some(mut arrival) = self.waiting.pop() else {
+                break;
+            };
+            let file = root.path.join(&arrival.found.path);
+            if arrival.ids.is_none() {
+                match self.reader.read(&file).await?.0 {
+                    Ok(reading) => {
+                        arrival.ids = Some(Ids {
+                            recording: reading.recording,
+                            release_track: reading.release_track,
+                        });
+                    }
+                    Err(Failed::Gone) => continue,
+                    // It is said once it is read with the others.
+                    Err(Failed::Because(_)) => {
+                        self.to_read.push(arrival.found);
+                        continue;
+                    }
+                }
+            }
+            if arrival.here.is_some() && arrival.hash.is_none() {
+                match sound::hash(&self.program, &file, arrival.found.stamp).await? {
+                    Err(Failed::Gone) => continue,
+                    Err(Failed::Because(reason)) => arrival.hash = Some(Err(reason)),
+                    Ok(hash) => arrival.hash = Some(Ok(hash)),
+                }
+            }
+            read.push(Kept::of(&arrival));
+            self.arrivals.push(arrival);
+        }
+        if !self.waiting.is_empty() || !read.is_empty() {
+            recognise::keep(database, &read).await?;
+            return Ok(false);
+        }
+
+        let to_hash = self
+            .to_hash
+            .get_or_insert_with(|| recognise::to_hash(&self.arrivals, &self.candidates));
+        while !is_full(read.len(), 0, started.elapsed()) {
+            let Some(at) = to_hash.pop() else {
+                break;
+            };
+            let arrival = &mut self.arrivals[at];
+            let file = root.path.join(&arrival.found.path);
+            match sound::hash(&self.program, &file, arrival.found.stamp).await? {
+                // Those that are left to do are before it.
+                Err(Failed::Gone) => {
+                    self.arrivals.swap_remove(at);
+                    continue;
+                }
+                Err(Failed::Because(reason)) => arrival.hash = Some(Err(reason)),
+                Ok(hash) => arrival.hash = Some(Ok(hash)),
+            }
+            read.push(Kept::of(arrival));
+        }
+        let finished = to_hash.is_empty();
+        recognise::keep(database, &read).await?;
+        Ok(finished)
+    }
+
+    /// Says which files moved, checks that the folder is whole without them, and only then changes something.
+    /// `false`: this pass may not.
+    async fn begin(&mut self, database: &PgPool) -> Result<bool, sqlx::Error> {
+        let recognising = !self.candidates.is_empty();
+        // The disk may have gone away while the arrivals were read.
+        if recognising && self.went_away(database).await? {
+            return Ok(false);
+        }
+        let verdicts = recognise::recognise(&self.arrivals, &self.candidates);
+        let mut there = HashSet::new();
+        for (arrival, verdict) in self.arrivals.iter().zip(&verdicts) {
+            if let Verdict::Is(at) = verdict {
+                let id = self.candidates[*at].id;
+                there.insert(id);
+                self.moved += usize::from(arrival.here != Some(id));
+            }
+        }
+        self.gone.retain(|id| !there.contains(id));
+
+        let state = if self.root.is_none() {
+            Some("absent")
+        } else if self.files == 0 {
+            Some("empty")
+        } else if self.gone.len() * 5 > self.present {
+            Some("incomplete")
+        } else {
+            None
+        };
+        let (gone, known) = (self.gone.len() as i32, self.present as i32);
+        if !is_whole(database, state, gone, known, self.unsure).await? {
+            // What this pass met is said all the same: a folder that cannot be listed may be what holds the alert.
+            if self.listed {
+                let mut change = database.begin().await?;
+                save_left_out(&mut change, &self.left_out).await?;
+                change.commit().await?;
+            }
+            return Ok(false);
+        }
+        if recognising {
+            let mut change = database.begin().await?;
+            recognise::settle(&mut change, &self.arrivals, &self.candidates, &verdicts).await?;
+            change.commit().await?;
+            let arrivals = std::mem::take(&mut self.arrivals);
+            self.to_read.extend(arrivals.into_iter().map(|it| it.found));
+        }
+        Ok(true)
+    }
+
+    /// Whether the folder that was listed is not there any more, which is then said.
+    async fn went_away(&self, database: &PgPool) -> Result<bool, sqlx::Error> {
+        let root = self.root.as_ref();
+        if root.is_none_or(Root::is_still_there) {
+            return Ok(false);
+        }
+        let present = self.present as i32;
+        is_whole(database, Some("absent"), present, present, false).await?;
+        Ok(true)
+    }
+
     async fn read(&mut self, database: &PgPool) -> Result<(), Failure> {
         let Some(root) = &self.root else {
             return Ok(());
@@ -171,13 +349,7 @@ impl Plan {
 
     async fn finish(&self, database: &PgPool) -> Result<(), sqlx::Error> {
         // The disk may have gone away while the tags were read.
-        if self
-            .root
-            .as_ref()
-            .is_some_and(|root| !root.is_still_there())
-        {
-            let present = self.present as i32;
-            is_whole(database, Some("absent"), present, present, false).await?;
+        if self.went_away(database).await? {
             return Ok(());
         }
         let mut change = database.begin().await?;
@@ -196,9 +368,11 @@ impl Plan {
         )
         .execute(&mut *change)
         .await?;
+        ask_for_hashes(&mut change).await?;
         change.commit().await?;
         tracing::info!(
             files = self.files,
+            moved = self.moved,
             read = self.to_read.len(),
             unreadable = self.unreadable,
             missing = self.gone.len(),
@@ -233,16 +407,17 @@ fn is_full(files: usize, bytes: usize, elapsed: Duration) -> bool {
     files >= AT_ONCE || bytes >= LARGEST_BATCH || elapsed > SLICE
 }
 
-/// Compares the folder with the database. `None`: the folder is not whole, this pass changes nothing.
+/// Compares the folder with the database.
 async fn plan(
     database: &PgPool,
     walk: Option<Walk>,
-    reader: &Path,
-) -> Result<Option<Plan>, sqlx::Error> {
+    program: &Path,
+) -> Result<Plan, sqlx::Error> {
     let rows = sqlx::query(
         "select id, path, size, modified, lyrics_size, lyrics_modified, method,
-                coalesce(problem = 'refused', false) as again, missing_since is not null as missing
-         from files",
+                coalesce(problem = 'refused', false) as again, missing_since is not null as missing,
+                identified, exists (select from tracks where file = files.id) as tracked
+         from files where not replaced",
     )
     .fetch_all(database)
     .await?;
@@ -262,15 +437,34 @@ async fn plan(
     };
     let files = found.len();
     let mut to_read = Vec::new();
+    let mut arrivals = Vec::new();
     let mut back = Vec::new();
+    // Missing until now, and at their place.
+    let mut there = Vec::new();
     for file in found {
-        match known.remove(&file.path) {
-            Some(known) if known.is(&file) => {
-                if known.missing {
-                    back.push(known.id);
-                }
+        let known = known.remove(&file.path);
+        if let Some(known) = &known
+            && (known.is(&file) || known.identified && known.stamp == file.stamp)
+        {
+            if known.missing {
+                there.push(known.id);
             }
-            _ => to_read.push(file),
+            if !known.is(&file) {
+                to_read.push(file);
+            } else if known.missing {
+                back.push(known.id);
+            }
+        } else if file.supported {
+            let id_if = |tracked: bool| known.as_ref().filter(|it| it.tracked == tracked).map(|it| it.id);
+            arrivals.push(Arrival {
+                here: id_if(true),
+                empty: id_if(false),
+                found: file,
+                ids: None,
+                hash: None,
+            });
+        } else {
+            to_read.push(file);
         }
     }
     let unseen = |path: &PathBuf| path.ancestors().any(|folder| closed.contains(folder));
@@ -278,37 +472,38 @@ async fn plan(
     let (hidden, gone): (Vec<_>, Vec<_>) = absent.partition(|(path, _)| unseen(path));
     let gone: Vec<Uuid> = gone.into_iter().map(|(_, file)| file.id).collect();
 
-    let state = if root.is_none() {
-        Some("absent")
-    } else if files == 0 {
-        Some("empty")
-    } else if gone.len() * 5 > present {
-        Some("incomplete")
-    } else {
-        None
-    };
-    let (count, of) = (gone.len() as i32, present as i32);
-    if !is_whole(database, state, count, of, !hidden.is_empty()).await? {
-        // What this pass met is said all the same: a folder that cannot be listed may be what holds the alert.
-        if let Some(left_out) = left_out {
-            let mut change = database.begin().await?;
-            save_left_out(&mut change, &left_out).await?;
-            change.commit().await?;
-        }
-        return Ok(None);
+    let mut candidates = Vec::new();
+    if !arrivals.is_empty() {
+        let changed = arrivals.iter().filter_map(|arrival| arrival.here);
+        let ids: Vec<Uuid> = gone.iter().copied().chain(changed).collect();
+        candidates = recognise::candidates(database, &ids, &there).await?;
     }
-    Ok(Some(Plan {
+    if candidates.is_empty() {
+        // They can only be new.
+        to_read.extend(arrivals.drain(..).map(|arrival| arrival.found));
+    } else {
+        recognise::recall(database, &mut arrivals).await?;
+    }
+    Ok(Plan {
         root,
-        reader: Reader::new(reader.to_owned()),
+        listed: left_out.is_some(),
+        unsure: !hidden.is_empty(),
+        program: program.to_owned(),
+        reader: Reader::new(program.to_owned()),
         present,
         files,
+        waiting: arrivals,
+        arrivals: Vec::new(),
+        candidates,
+        to_hash: None,
+        moved: 0,
         to_read,
         taken: 0,
         unreadable: 0,
         back,
         gone,
         left_out: left_out.unwrap_or_default(),
-    }))
+    })
 }
 
 /// A file as the database knows it.
@@ -319,6 +514,9 @@ struct Known {
     /// Whether it was read by this version, and not refused by the system: that can change without the file.
     settled: bool,
     missing: bool,
+    /// Whether it is known which track it is, and whether it has one: it has none while it could not be read.
+    identified: bool,
+    tracked: bool,
 }
 
 impl Known {
@@ -338,6 +536,8 @@ impl Known {
             settled: row.try_get::<i32, _>("method")? == METHOD
                 && !row.try_get::<bool, _>("again")?,
             missing: row.try_get("missing")?,
+            identified: row.try_get("identified")?,
+            tracked: row.try_get("tracked")?,
         })
     }
 

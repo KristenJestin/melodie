@@ -27,7 +27,7 @@ const READY: &str = "ready";
 const MEMORY: libc::rlim_t = 512 << 20;
 /// For one file: its time of processor, in seconds, then how long the disk may keep it waiting.
 const COMPUTING: libc::rlim_t = 10;
-const WAITING: Duration = Duration::from_secs(30);
+pub const WAITING: Duration = Duration::from_secs(30);
 /// With this much of processor during that wait, it computes on a slow machine: its own limit will end it.
 const AT_WORK: Duration = Duration::from_secs(1);
 
@@ -79,7 +79,7 @@ fn computed() -> std::io::Result<libc::rlim_t> {
 }
 
 /// The soft limit, or the hard one if it is lower.
-fn set(resource: Resource, most: libc::rlim_t) -> std::io::Result<()> {
+pub fn set(resource: Resource, most: libc::rlim_t) -> std::io::Result<()> {
     let mut limit = libc::rlimit {
         rlim_cur: 0,
         rlim_max: 0,
@@ -99,9 +99,9 @@ fn set(resource: Resource, most: libc::rlim_t) -> std::io::Result<()> {
 }
 
 #[cfg(target_env = "gnu")]
-type Resource = libc::__rlimit_resource_t;
+pub type Resource = libc::__rlimit_resource_t;
 #[cfg(not(target_env = "gnu"))]
-type Resource = libc::c_int;
+pub type Resource = libc::c_int;
 
 /// The other side: what the scan asks.
 pub struct Reader {
@@ -184,7 +184,7 @@ impl Reader {
 }
 
 /// The time of processor that this process took. The system counts it in hundredths of a second.
-fn computed_by(process: u32) -> Option<Duration> {
+pub fn computed_by(process: u32) -> Option<Duration> {
     let said = std::fs::read_to_string(format!("/proc/{process}/stat")).ok()?;
     // Its name is between parentheses, and can hold any of them. Then the 12th and the 13th: for itself, and in
     // the system for it.

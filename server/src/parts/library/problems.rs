@@ -23,7 +23,8 @@ const MOST: i64 = 500;
 pub enum Reason {
     /// What it holds is not what its name says, or is broken. Read again once it changes.
     Damaged,
-    /// Reading its tags takes more memory or more time than what is accepted. Read again once it changes.
+    /// Reading its tags or its sound takes more memory or more time than what is accepted. Read again once it
+    /// changes.
     TooLarge,
     /// The system does not give it: its rights, the disk, or no memory left. Tried again at each scan.
     Refused,
@@ -72,6 +73,7 @@ pub struct Problems {
     missing: Missing,
     unreadable: Unreadable,
     duplicates: Duplicates,
+    undecided: Undecided,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -130,14 +132,32 @@ struct UnreadableFile {
 struct Duplicates {
     total: i64,
     /// Files that are probably the same track. 500 groups at most, of 100 files at most.
-    groups: Vec<Vec<Duplicate>>,
+    groups: Vec<Vec<TrackFile>>,
 }
 
 #[derive(Serialize, ToSchema)]
-struct Duplicate {
+struct TrackFile {
     /// From the music folder.
     path: String,
     track: Uuid,
+}
+
+/// The new files that could be one of those that are gone, when nothing says which. Each is a new track.
+#[derive(Serialize, ToSchema)]
+struct Undecided {
+    total: i64,
+    /// 500 at most.
+    files: Vec<UndecidedFile>,
+}
+
+#[derive(Serialize, ToSchema)]
+struct UndecidedFile {
+    /// From the music folder.
+    path: String,
+    /// Null while it cannot be read.
+    track: Option<Uuid>,
+    /// Those that it could be and that are still missing, 10 at most.
+    candidates: Vec<TrackFile>,
 }
 
 /// A name that is not UTF-8 is shown as well as it can be.
@@ -169,6 +189,7 @@ pub async fn list(State(app): State<App>) -> Result<Json<Problems>, Problem> {
             missing: missing(&app).await?,
             unreadable: unreadable(&app).await?,
             duplicates: duplicates(&app).await?,
+            undecided: undecided(&app).await?,
         })
     };
     problems.await.map(Json).map_err(unavailable)
@@ -225,7 +246,8 @@ async fn unreadable(app: &App) -> Result<Unreadable, sqlx::Error> {
     let rows = sqlx::query(
         "select path, reason, count(*) over () as total
          from (
-             select path, problem as reason from files where problem is not null and missing_since is null
+             select path, coalesce(problem, hash_problem) as reason
+             from files where coalesce(problem, hash_problem) is not null and missing_since is null
              union all
              select path, reason from left_out
          ) unreadable
@@ -268,19 +290,49 @@ async fn duplicates(app: &App) -> Result<Duplicates, sqlx::Error> {
     .fetch_all(&app.database)
     .await?;
     let total = total(&rows)?;
-    let groups = rows.into_iter().map(|row| {
-        let paths: Vec<Vec<u8>> = row.try_get("paths")?;
-        let tracks: Vec<Uuid> = row.try_get("tracks")?;
-        let files = paths.into_iter().zip(tracks);
-        Ok(files
-            .map(|(path, track)| Duplicate {
-                path: shown(path),
-                track,
-            })
-            .collect())
-    });
+    let groups = rows.iter().map(track_files);
     let groups = groups.collect::<Result<_, sqlx::Error>>()?;
     Ok(Duplicates { total, groups })
+}
+
+fn track_files(row: &PgRow) -> Result<Vec<TrackFile>, sqlx::Error> {
+    let paths: Vec<Vec<u8>> = row.try_get("paths")?;
+    let tracks: Vec<Uuid> = row.try_get("tracks")?;
+    let files = paths.into_iter().zip(tracks);
+    Ok(files
+        .map(|(path, track)| TrackFile {
+            path: shown(path),
+            track,
+        })
+        .collect())
+}
+
+/// Over once the file is gone, or none of those it could be is.
+async fn undecided(app: &App) -> Result<Undecided, sqlx::Error> {
+    let rows = sqlx::query(
+        "select files.path, (select id from tracks where file = files.id) as track,
+                array_agg(gone.path order by gone.path) as paths,
+                array_agg(tracks.id order by gone.path) as tracks, count(*) over () as total
+         from undecided
+         join files on files.id = undecided.file
+         join files gone on gone.id = undecided.candidate
+         join tracks on tracks.file = gone.id
+         where files.missing_since is null and gone.missing_since is not null
+         group by files.id order by files.path limit $1",
+    )
+    .bind(MOST)
+    .fetch_all(&app.database)
+    .await?;
+    let total = total(&rows)?;
+    let files = rows.iter().map(|row| {
+        Ok(UndecidedFile {
+            path: shown(row.try_get("path")?),
+            track: row.try_get("track")?,
+            candidates: track_files(row)?,
+        })
+    });
+    let files = files.collect::<Result<_, sqlx::Error>>()?;
+    Ok(Undecided { total, files })
 }
 
 /// How many files gone are accepted: what `folder.gone` said. If more are gone by then, nothing is changed.

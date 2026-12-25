@@ -29,6 +29,11 @@ pub struct Stamp {
 }
 
 impl Stamp {
+    /// The one of a file now.
+    pub fn read(file: &Path) -> std::io::Result<Stamp> {
+        Ok(Stamp::of(&std::fs::symlink_metadata(file)?))
+    }
+
     fn of(metadata: &Metadata) -> Stamp {
         Stamp {
             size: metadata.len() as i64,

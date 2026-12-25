@@ -190,11 +190,15 @@ behind it.
 - **A track keeps its id when its file is renamed, moved or retagged.** Otherwise a retag would empty
   the playlists.
   - Same path: same track, unless both the audio hash and the MusicBrainz ids differ, which makes it
-    another track.
-  - New path: if a known file has just disappeared and has the same MusicBrainz release-track id,
-    else the same audio hash, it is that track, moved. If the known file is still there, it is a
-    second copy, so a second track.
+    another track: the first one is then missing.
+  - New path: if a known file is gone, now or since an earlier scan, and has the same MusicBrainz
+    release-track id, else the same audio hash, it is that track, moved. If the known file is still
+    there, it is a second copy, so a second track.
   - The recording id alone is not enough: the same recording is on the album and on the best-of.
+  - Two files gone that it could be, or two new files that could be the one gone: none is chosen. It
+    is a new track, and it is listed in the problems.
+  - A file moved before its hash was computed, and without a MusicBrainz id, cannot be recognised: it
+    is a new track, and the old one is missing.
 - **A missing file deletes nothing.** The track is marked missing, keeps its plays, likes and place in
   playlists, and comes back with its file. Only a person removes it for good.
 - **A scan that finds the folder absent or empty, or more than 20 % of the files gone, changes
@@ -234,7 +238,17 @@ talk: a like or a playlist edit made in one does not reach the other.
 - **People are credited one by one, without guessing**: the values of `ARTISTS` if the file has them, else each value of
   `ARTIST`, cut at `;` alone. `/`, `&` and `feat.` are also in names. Their MusicBrainz ids are used when there are as many
   as names.
-- **The 20 %** is of the files known and not already missing. When they are gone, the folder is `incomplete`; it can also
+- **The files are recognised all at once**, before anything is written: the tags of the new and changed files are read
+  first, and their sound when it is needed. Two files that exchanged their names keep their ids. What was read is kept, so
+  that a scan that is cut does not read it again. While a file is gone, a new one is therefore seen once they are all read.
+- **MusicBrainz ids that are absent do not differ.** At the same path, a file whose sound changed and that has no id to
+  compare is the same track, unless its new sound is the one of a file that is gone. Ids that have one in common, recording
+  or release track, do not differ either.
+- **The audio hash** is computed by the scan for a changed file, and for a new one that its id does not tell; else by a
+  `heavy` job after the scan. `ffmpeg` takes the packets as they are, in a process of its own: 1 GB of memory, 60 s of
+  computing for a file, and nothing else to read than this file. One that passes them is `too_large`, one without any sound is
+  `damaged`: its track is there all the same. A tag at the end of a FLAC, which this format does not have, changes its hash.
+- **The 20 %** is of the files known and not already missing. A file recognised at another path is not gone. When they are gone, the folder is `incomplete`; it can also
   be `absent` or `empty`. The scans then change nothing at all, new files included, until it is over or an `admin` confirms
   the number of files gone. If more are gone by then, it has to be confirmed again.
 - **A disk that fails is not music that is gone.** When the folder gives nothing that can be read, or goes away during the
