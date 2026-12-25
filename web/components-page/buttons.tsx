@@ -31,6 +31,7 @@ export const Buttons = () => (
             <Button variant="ghost" size="icon" tone="quiet" disabled={disabled} aria-label={w.more}><Icon of={Ellipsis} /></Button>
             <Button variant="primary" size="large" disabled={disabled}><Icon of={Play} fill />{w.primary}</Button>
             <Button size="large" disabled={disabled}>{w.neutral}</Button>
+            <Button variant="primary" size="tall" disabled={disabled}>{w.save}</Button>
             <Button size="icon-large" tone="quiet" disabled={disabled} aria-label={w.more}><Icon of={Ellipsis} /></Button>
           </div>
         )}
@@ -38,6 +39,7 @@ export const Buttons = () => (
       {/* Pressed, they wait for an answer that never comes. */}
       <div data-name="waiting" class="flex flex-wrap items-center gap-12">
         <For each={variants}>{(variant) => <Button variant={variant} onClick={() => new Promise(() => {})}>{w.save}</Button>}</For>
+        <Button variant="primary" size="tall" onClick={() => new Promise(() => {})}>{w.save}</Button>
       </div>
     </div>
   </Shown>

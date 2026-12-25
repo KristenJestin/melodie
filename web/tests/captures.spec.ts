@@ -37,7 +37,7 @@ for (const theme of ["light", "dark"] as const) {
 
     test("every component at rest", async ({ page }) => {
       await page.setViewportSize({ width: 1280, height: 1600 })
-      for (const name of ["Mark", "Button", "Input", "Slider", "Cover", "Table", "Empty"]) {
+      for (const name of ["Mark", "Button", "ThemeSwitch", "Frame", "Input", "Slider", "Cover", "Table", "Empty"]) {
         await centre(shown(page, name))
         await page.waitForTimeout(600)
         await shown(page, name).screenshot({ path: file(theme, name.toLowerCase()) })
@@ -76,10 +76,30 @@ for (const theme of ["light", "dark"] as const) {
       await take("delete under the pointer")
       await sheet(page, file(theme, "menu"), states)
       await page.screenshot({ path: file(theme, "menu-in-page") })
+      await page.getByRole("menuitem", { name: "Ordre" }).click()
+      await expect(page.getByRole("menuitemradio", { name: "Titre" })).toBeChecked()
+      await page.getByRole("menuitemradio", { name: "Artiste" }).hover()
+      await page.waitForTimeout(400)
+      await page.screenshot({ path: file(theme, "menu-choices") })
+    })
+
+    test("the switch of the theme, under the pointer and focused", async ({ page }) => {
+      const themes = shown(page, "ThemeSwitch").getByRole("group")
+      const one = themes.getByRole("button", { name: "Sombre" })
+      const states: [string, Buffer][] = [["rest", await around(page, themes)]]
+      await one.hover()
+      await page.waitForTimeout(300)
+      states.push(["hover", await around(page, themes)])
+      await page.mouse.move(0, 0)
+      await page.keyboard.press("Shift")
+      await one.focus()
+      await expect(one).toHaveCSS("outline-style", "solid")
+      states.push(["focus", await around(page, themes)])
+      await sheet(page, file(theme, "theme-switch-states"), states)
     })
 
     test("the dialogs", async ({ page }) => {
-      for (const [name, button] of [["dialog", "Inviter quelqu’un"], ["dialog-delete", "Supprimer la playlist"]] as const) {
+      for (const [name, button] of [["dialog", "Inviter quelqu’un"], ["dialog-delete", "Supprimer la playlist"], ["dialog-stays", "Reprendre"], ["drawer", "Panneau"]] as const) {
         await centre(shown(page, "Dialog"))
         await shown(page, "Dialog").getByRole("button", { name: button }).click()
         await page.waitForTimeout(500)
