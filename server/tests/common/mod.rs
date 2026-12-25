@@ -1,6 +1,7 @@
 //! What the tests of the server share. Each test file uses a part of it.
 #![allow(dead_code)]
 
+pub mod music;
 pub mod postgres;
 pub mod program;
 pub mod provider;
