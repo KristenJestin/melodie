@@ -134,11 +134,21 @@ impl From<sqlx::Error> for Failure {
 }
 
 /// A job a part can run, for `Part::jobs`.
+#[derive(Clone)]
 pub struct Kind {
     pub(super) name: &'static str,
     pub(super) queue: Queue,
+    priority: u16,
     pub(super) retries: &'static [Duration],
     pub(super) read: fn(Value) -> serde_json::Result<Box<dyn Batches>>,
+    pub(super) schedule: Option<Schedule>,
+}
+
+/// What the server asks for by itself, and how often.
+#[derive(Clone)]
+pub(super) struct Schedule {
+    pub interval: Duration,
+    pub job: Value,
 }
 
 impl Kind {
@@ -146,14 +156,46 @@ impl Kind {
         Kind {
             name: J::NAME,
             queue: J::QUEUE,
+            priority: J::PRIORITY,
             retries: J::RETRIES,
             read: |job| Ok(Box::new(serde_json::from_value::<J>(job)?)),
+            schedule: None,
         }
     }
 
-    /// The same for a job that the server asks for by itself: at each start, then at this interval.
-    pub fn every<J: Job>(_interval: Duration, _job: &J) -> Kind {
-        Kind::of::<J>()
+    /// The same for a job that the server also asks for by itself: at each start, then at this interval.
+    /// Not when one of this name already waits or runs; one given up does neither.
+    pub fn every<J: Job>(interval: Duration, job: &J) -> Kind {
+        let job = serde_json::to_value(job).expect("a job can be written as JSON");
+        Kind {
+            schedule: Some(Schedule { interval, job }),
+            ..Kind::of::<J>()
+        }
+    }
+
+    /// Puts a job of this kind in its queue.
+    pub(super) async fn push(
+        &self,
+        connection: &mut PgConnection,
+        job: Value,
+    ) -> Result<Uuid, sqlx::Error> {
+        let kept = serde_json::to_vec(&Kept {
+            name: self.name.to_owned(),
+            job,
+        });
+        let id = Uuid::now_v7();
+        let task = TaskBuilder::new(kept.map_err(|error| sqlx::Error::Encode(Box::new(error)))?)
+            .task_id(TaskId::from_ulid(Ulid(id.as_u128())))
+            .priority(self.priority.into())
+            .max_attempts(self.retries.len() + 1)
+            .build();
+        apalis_postgres::queries::push_tasks(connection, self.queue.name(), vec![task])
+            .await
+            .map_err(|error| match error {
+                apalis_postgres::Error::Database(error) => error,
+                error => sqlx::Error::Protocol(error.to_string()),
+            })?;
+        Ok(id)
     }
 }
 
@@ -184,23 +226,6 @@ pub(super) struct Kept {
 /// Puts a job in its queue. Given the transaction of the change it is born from, neither exists without
 /// the other.
 pub async fn push<J: Job>(connection: &mut PgConnection, job: &J) -> Result<Uuid, sqlx::Error> {
-    let encoded = serde_json::to_value(job).and_then(|job| {
-        serde_json::to_vec(&Kept {
-            name: J::NAME.to_owned(),
-            job,
-        })
-    });
-    let id = Uuid::now_v7();
-    let task = TaskBuilder::new(encoded.map_err(|error| sqlx::Error::Encode(Box::new(error)))?)
-        .task_id(TaskId::from_ulid(Ulid(id.as_u128())))
-        .priority(J::PRIORITY.into())
-        .max_attempts(J::RETRIES.len() + 1)
-        .build();
-    apalis_postgres::queries::push_tasks(connection, J::QUEUE.name(), vec![task])
-        .await
-        .map_err(|error| match error {
-            apalis_postgres::Error::Database(error) => error,
-            error => sqlx::Error::Protocol(error.to_string()),
-        })?;
-    Ok(id)
+    let job = serde_json::to_value(job).map_err(|error| sqlx::Error::Encode(Box::new(error)))?;
+    Kind::of::<J>().push(connection, job).await
 }

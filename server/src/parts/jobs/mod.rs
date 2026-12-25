@@ -1,8 +1,12 @@
-//! The background jobs: how a part declares one (`Job`), how it asks for one (`push`), and what an `admin`
-//! sees of them. The queue is apalis's, in the server's database, in the schema `apalis`.
+//! The background jobs: how a part declares one (`Job`), how it asks for one (`push`, or `Kind::every` on a
+//! schedule), and what an `admin` sees of them. The queue is apalis's, in the server's database, in the schema `apalis`.
 
 mod declare;
+mod finished;
 mod runner;
+mod schedule;
+
+use std::time::Duration;
 
 use axum::Json;
 use axum::extract::{Path, State};
@@ -23,6 +27,8 @@ use crate::problem::Problem;
 pub use declare::{Batch, Failure, Job, Kind, Queue, push};
 pub(crate) use runner::Runner;
 
+const DAY: Duration = Duration::from_secs(24 * 60 * 60);
+
 pub fn part() -> Part {
     Part {
         routes: OpenApiRouter::new()
@@ -34,6 +40,7 @@ pub fn part() -> Part {
             "job_notes",
             include_str!("migrations/20261224230000_job_notes.sql"),
         )],
+        jobs: vec![Kind::every(DAY, &finished::DeleteFinished::default())],
         ..Part::default()
     }
 }
