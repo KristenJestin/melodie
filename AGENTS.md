@@ -73,6 +73,7 @@ UPDATE_OPENAPI=1 cargo test -p melodie-server --test http openapi   # writes ser
 cargo fmt --check
 node design/tokens.mjs                  # after a change of design/tokens.json: writes web/src/tokens.css and theme.css
 npm ci --ignore-scripts --prefix web    # once, then in web/: npm run values, types, build, test
+npm run client --prefix web             # after a change of server/openapi.json: writes web/src/client
 tools/commit-message.sh --range origin/dev..HEAD
 git config core.hooksPath .githooks     # once per clone: the commit-msg and pre-commit hooks
 ```
