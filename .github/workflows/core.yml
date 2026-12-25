@@ -18,3 +18,15 @@ jobs:
         timeout-minutes: 15
       - run: cargo test -p melodie-core --locked
         timeout-minutes: 20
+      - name: The copy to keep
+        timeout-minutes: 10
+        run: |
+          MELODIE_WRITE_COPY="$RUNNER_TEMP/copy.db" cargo test -p melodie-core --locked write_the_copy_to_keep
+          sha256sum < "$RUNNER_TEMP/copy.db"
+          od -A d -t u1 -j 96 -N 4 "$RUNNER_TEMP/copy.db"
+      - uses: actions/upload-artifact@v4
+        timeout-minutes: 5
+        with:
+          name: copy
+          path: ${{ runner.temp }}/copy.db
+          retention-days: 1

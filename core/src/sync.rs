@@ -901,6 +901,59 @@ mod tests {
         assert!(!db::db_path(&env).with_extension("db.tmp").exists());
     }
 
+    /// Writes the copy kept as a fixture, when `MELODIE_WRITE_COPY` says where. Every name is invented.
+    #[test]
+    fn write_the_copy_to_keep() {
+        let Some(path) = std::env::var_os("MELODIE_WRITE_COPY") else {
+            return;
+        };
+        let words = ["Lanterne", "Marée", "Velours", "Falaise", "Brume", "Écho"];
+        let songs: Vec<Value> = (0..40)
+            .map(|i| {
+                let title = match i {
+                    7 => "Forêt brûlée à Noël".to_string(),
+                    _ => format!("{} {} {i}", words[i % 6], words[i / 6 % 6]),
+                };
+                json!({"id": format!("s{i}"), "title": title, "artist": "Ada Marlow", "artistId": "ar1",
+                       "artists": [{"id": "ar1"}, {"id": "ar2"}], "album": "Rivière d'été", "albumId": "al1",
+                       "genres": [{"name": "Folk"}], "year": 2001, "track": i + 1, "duration": 200,
+                       "suffix": "flac", "bitRate": 900, "created": "2026-01-01T00:00:00Z"})
+            })
+            .collect();
+        let mut conn = db::create(Path::new(&path)).unwrap();
+        let tx = conn.transaction().unwrap();
+        let artists = [
+            json!({"id": "ar1", "name": "Ada Marlow", "albumCount": 1}),
+            json!({"id": "ar2", "name": "Lior Castell"}),
+        ];
+        insert_all(&tx, &artists, db::insert_artist).unwrap();
+        let album = json!({"id": "al1", "name": "Rivière d'été", "artist": "Ada Marlow",
+                           "artistId": "ar1", "year": 2001, "songCount": 40, "playCount": 1});
+        insert_all(&tx, &[album], db::insert_album).unwrap();
+        insert_all(&tx, &songs, db::insert_track).unwrap();
+        let at = "2026-10-01T10:00:00Z";
+        let playlist = json!({"id": "p1", "name": "Soirée d'hiver", "songCount": 2, "duration": 400,
+                              "changed": at, "owner": "alice"});
+        db::replace_playlists(&tx, &[playlist]).unwrap();
+        db::replace_playlist_tracks(&tx, "p1", &["s7".into(), "s2".into()]).unwrap();
+        db::mark_playlist_synced(&tx, "p1", Some(at)).unwrap();
+        let liked = json!([{"id": "s1", "starred": "2026-09-01T00:00:00Z"}]);
+        db::apply_starred(&tx, &json!({"song": liked})).unwrap();
+        for (key, value) in [
+            ("lastScan", at),
+            ("synced_at", "1790000000"),
+            ("full_synced_at", "1790000000"),
+            (COPY_SERVER, "https://music.example"),
+            (COPY_USER, "alice"),
+            (db::PARTICIPANTS, "1"),
+        ] {
+            db::set_meta(&tx, key, value).unwrap();
+        }
+        tx.execute("INSERT INTO skips(id, at) VALUES ('s3', 1790000000)", [])
+            .unwrap();
+        tx.commit().unwrap();
+    }
+
     #[test]
     fn temps_de_recherche() {
         let (_d, env, _fake, client) = setup(20000);
