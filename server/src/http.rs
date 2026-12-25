@@ -60,7 +60,18 @@ fn assemble(parts: Vec<Part>) -> (Router<App>, OpenApi) {
                         HttpBuilder::new()
                             .scheme(HttpAuthScheme::Bearer)
                             .description(Some(
-                                "An access token of the login provider. The web pages send their session cookie instead.",
+                                "The key of a device, given when it registers. The web pages send their session cookie instead.",
+                            ))
+                            .build(),
+                    ),
+                )
+                .security_scheme(
+                    "provider",
+                    SecurityScheme::Http(
+                        HttpBuilder::new()
+                            .scheme(HttpAuthScheme::Bearer)
+                            .description(Some(
+                                "An access token of the login provider, which registers one device, once.",
                             ))
                             .build(),
                     ),

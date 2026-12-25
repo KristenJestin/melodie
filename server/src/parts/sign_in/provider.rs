@@ -72,6 +72,7 @@ pub struct Person {
 #[derive(Deserialize)]
 struct Claims {
     sub: String,
+    exp: f64,
     azp: Option<String>,
     nonce: Option<String>,
     typ: Option<String>,
@@ -241,8 +242,9 @@ impl Provider {
     }
 
     /// Who an application speaks for. An id token says who somebody is and opens nothing: an access token
-    /// says what it is in its header (RFC 9068) or, for the providers before it, in its claims.
-    pub(super) async fn bearer(self: &Arc<Self>, token: &str) -> Result<Person, Error> {
+    /// says what it is in its header (RFC 9068) or, for the providers before it, in its claims. Also when it
+    /// expires, in seconds since 1970.
+    pub(super) async fn bearer(self: &Arc<Self>, token: &str) -> Result<(Person, f64), Error> {
         let (header, claims) = self.check(token).await?;
         let named = header.typ.as_deref().unwrap_or_default();
         let access = matches!(
@@ -252,7 +254,8 @@ impl Provider {
         if !access || claims.cnf.is_some() {
             return Err(Error::Refused(Refusal::Token));
         }
-        Ok(claims.into())
+        let expires_at = claims.exp;
+        Ok((claims.into(), expires_at))
     }
 
     /// Signature, issuer, audience and dates. The key says which signatures are taken, never the token.

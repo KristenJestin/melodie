@@ -43,6 +43,7 @@ impl SignIn for Invented {
             Ok(role.map(|role| Account {
                 id: Uuid::nil(),
                 role,
+                device: Uuid::nil(),
             }))
         })
     }

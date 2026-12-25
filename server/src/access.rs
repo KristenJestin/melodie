@@ -4,6 +4,7 @@
 //! | In `#[utoipa::path(…)]` | Who gets in |
 //! |---|---|
 //! | `security(())` | anyone, without signing in |
+//! | `security(("provider" = []))` | who just signed in at the login provider: the handler checks the token, and uses it up |
 //! | `security(("account" = []))` | any account |
 //! | `security(("account" = ["admin"]))` | an `admin` |
 //! | nothing, or anything else | nobody |
@@ -40,6 +41,8 @@ pub enum Role {
 pub struct Account {
     pub id: Uuid,
     pub role: Role,
+    /// The device of this account it comes from.
+    pub device: Uuid,
 }
 
 impl<S: Sync> FromRequestParts<S> for Account {
@@ -68,6 +71,8 @@ pub trait SignIn: Send + Sync {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Access {
     Anyone,
+    /// Nobody was checked yet: the handler does it.
+    Provider,
     Account,
     Admin,
 }
@@ -78,6 +83,7 @@ impl Access {
         let security = operation.get("security")?;
         [
             (json!([{}]), Access::Anyone),
+            (json!([{"provider": []}]), Access::Provider),
             (json!([{"account": []}]), Access::Account),
             (json!([{"account": ["admin"]}]), Access::Admin),
         ]
@@ -130,7 +136,7 @@ pub async fn gate(State(gate): State<Gate>, request: Request, next: Next) -> Res
         tracing::error!("this route does not say who may call it: it is refused to everybody");
         return Problem::UNAUTHORIZED.into_response();
     };
-    if access == Access::Anyone {
+    if matches!(access, Access::Anyone | Access::Provider) {
         return next.run(request).await;
     }
     let (mut parts, body) = request.into_parts();
