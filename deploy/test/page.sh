@@ -39,6 +39,8 @@ replace() {
 
 awk '/^```sh$/ { on = 1; next } /^```$/ { on = 0 } on' "$page" > "$work/steps.sh"
 replace 'https://raw.githubusercontent.com/KristenJestin/melodie/dev/deploy' "${2:-file://$root/deploy}"
+# A short outage of the site (503) is asked again, for half a minute at most. A file that is missing is not.
+replace 'curl -fsSO' 'curl --retry 5 -fsSO'
 replace 192.0.2.10 127.0.0.1
 replace MELODIE_VERSION=beta "MELODIE_VERSION=$1"
 
