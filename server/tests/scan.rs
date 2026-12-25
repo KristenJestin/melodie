@@ -1743,10 +1743,58 @@ async fn a_replaced_file_is_another_track() {
     server.stop().await;
 }
 
+/// #226: another sound under the same name, and ids missing before, after, or both.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_replaced_file_without_ids_to_compare_is_the_same_track() {
+    let music = Music::empty();
+    let bare = [("TITLE", "Bare")];
+    let tagged = identified("Tagged", ONE, ONE);
+    let cases: [(&str, &[(&str, &str)], &[(&str, &str)]); 3] = [
+        ("none.flac", &bare, &bare),
+        ("before.flac", &tagged, &bare),
+        ("after.flac", &bare, &tagged),
+    ];
+    for (number, (path, before, _)) in (0..).zip(cases) {
+        music.sounding(path, number, before);
+    }
+    let server = Running::start(&music).await;
+    let mut ids = Vec::new();
+    for (number, (path, _, after)) in (100..).zip(cases) {
+        ids.push((path, server.id(path).await));
+        music.sounding(path, number, after);
+    }
+    let before = server.sounds().await;
+    server.scan().await;
+    let after = server.sounds().await;
+    for (path, id) in ids {
+        assert_eq!(server.id(path).await, id, "{path}");
+        assert_ne!(after[path], before[path], "{path}");
+    }
+    assert_eq!(server.count(TRACKS).await, 3);
+    assert_eq!(server.count(MISSING).await, 0);
+    server.stop().await;
+}
+
+/// #226: without ids either, the sound says that another known file has this name now.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_file_moved_over_another_keeps_its_id_and_the_other_is_missing() {
+    let music = songs(10);
+    let server = Running::start(&music).await;
+    let (moved, covered) = (server.id(&song(3)).await, server.id(&song(4)).await);
+    music.rename(&song(3), &song(4));
+    server.scan().await;
+    assert_eq!(server.id(&song(4)).await, moved);
+    let missing = server.problems().await["missing"].clone();
+    assert_eq!(missing["total"], 1);
+    assert_eq!(missing["files"][0]["track"], covered);
+    assert_eq!(server.count(TRACKS).await, 10);
+    server.stop().await;
+}
+
 /// #226, "How to verify", 1.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_copied_file_is_a_second_track() {
-    let music = songs(3);
+    let music = songs(10);
     let server = Running::start(&music).await;
     let id = server.id(&song(1)).await;
     music.write("copy.flac", &fs::read(music.path(song(1))).unwrap());
@@ -1759,7 +1807,8 @@ async fn a_copied_file_is_a_second_track() {
     music.hide(&song(1));
     server.scan().await;
     assert_eq!(server.id("copy.flac").await, copy);
-    assert_eq!(server.count(TRACKS).await, 4);
+    assert_eq!(server.count(MISSING).await, 1);
+    assert_eq!(server.count(TRACKS).await, 11);
     server.stop().await;
 }
 
