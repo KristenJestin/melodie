@@ -71,7 +71,8 @@ touches 'core/ tests android, core, player and window' 'android core player wind
 touches 'android/ alone tests only android' android android/app/build.gradle.kts android/bindings/src/lib.rs
 touches 'desktop/window/ alone does not test the player' window desktop/window/src/main.rs
 touches 'desktop/player/ alone does not test the window' player desktop/player/src/main.rs
-touches 'server/ alone tests the server and its image' 'image server' server/src/main.rs server/openapi.json
+touches 'server/ alone tests the server and its image' 'image server' server/src/main.rs
+touches 'the description of the routes tests the client of the web too' 'image server web' server/openapi.json
 touches 'what makes and starts the image tests it' image Dockerfile .dockerignore deploy/compose.yml
 touches 'the page CI follows tests the image' image docs/server-install.md
 touches 'docs/ beside a part tests the part' window docs/product.md desktop/window/src/main.rs

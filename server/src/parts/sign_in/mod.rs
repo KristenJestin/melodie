@@ -10,22 +10,23 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
 
+use axum::Json;
 use axum::extract::{Query, State};
 use axum::http::request::Parts;
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{AppendHeaders, IntoResponse, Response};
 use base64::Engine;
 use base64::prelude::BASE64_URL_SAFE_NO_PAD;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use tower_sessions::Session;
-use utoipa::IntoParams;
+use utoipa::{IntoParams, ToSchema};
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 use uuid::Uuid;
 
 use super::jobs::Kind;
 use super::{App, Part};
-use crate::access::{Account, SignIn};
+use crate::access::{Account, Role, SignIn};
 use crate::database::migration;
 use crate::problem::Problem;
 
@@ -42,7 +43,8 @@ pub fn part() -> Part {
         routes: OpenApiRouter::new()
             .routes(routes!(begin))
             .routes(routes!(finish))
-            .routes(routes!(sign_out)),
+            .routes(routes!(sign_out))
+            .routes(routes!(account)),
         migrations: vec![migration(
             20261225100000,
             "accounts",
@@ -363,6 +365,32 @@ async fn begun(
 /// A browser takes back a `__Host-` cookie only with the attributes it came with.
 fn taken_back(cookie: &str) -> String {
     format!("{cookie}=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Strict")
+}
+
+#[derive(Serialize, ToSchema)]
+struct SignedIn {
+    /// The address of the account in the server's configuration: its name here.
+    email: String,
+    role: Role,
+}
+
+/// Who is signed in.
+#[utoipa::path(
+    get,
+    path = "/v1/account",
+    security(("account" = [])),
+    responses((status = 200, description = "The account of this request", body = SignedIn))
+)]
+async fn account(State(app): State<App>, account: Account) -> Result<Json<SignedIn>, Problem> {
+    let email = sqlx::query_scalar("select email from accounts where id = $1")
+        .bind(account.id)
+        .fetch_one(&app.database)
+        .await
+        .map_err(unavailable)?;
+    Ok(Json(SignedIn {
+        email,
+        role: account.role,
+    }))
 }
 
 /// Ends the session of this browser. The one it may have at the provider is not Mélodie's to end.

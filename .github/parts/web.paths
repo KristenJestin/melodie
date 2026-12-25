@@ -1,3 +1,5 @@
 web/
 # The numbers its mark must give.
 design/poses.json
+# Its client is generated from it.
+server/openapi.json

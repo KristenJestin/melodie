@@ -24,6 +24,18 @@ jobs:
       - run: npm run build:components
         timeout-minutes: 5
       # Each one even when another fails: they say different things.
+      - name: The client is what server/openapi.json gives
+        id: client
+        if: ${{ !cancelled() }}
+        run: npm run client && git add --intent-to-add src/client && git diff --exit-code -- src/client
+        timeout-minutes: 5
+      - name: Keep the client it gives
+        if: ${{ failure() && steps.client.outcome == 'failure' }}
+        uses: actions/upload-artifact@v4
+        timeout-minutes: 5
+        with:
+          name: web-client
+          path: web/src/client
       - name: The application is built without the page of the components
         if: ${{ !cancelled() }}
         run: npm run build && ! grep -rl data-shown dist
