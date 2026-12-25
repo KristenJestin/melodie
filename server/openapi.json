@@ -129,8 +129,6 @@
           "login": {
             "oneOf": [
               {
-error: test failed, to rerun pass `-p melodie-server --test http`
-     Running tests/jobs.rs (target/debug/build/melodie-server/0e1a67ab3445dd4e/out/jobs-0e1a67ab3445dd4e)
                 "$ref": "#/components/schemas/Login",
                 "description": "Where to sign in. Null while no provider is configured."
               },
@@ -348,6 +346,29 @@ error: test failed, to rerun pass `-p melodie-server --test http`
         ],
         "type": "string"
       },
+      "Role": {
+        "enum": [
+          "admin",
+          "listener"
+        ],
+        "type": "string"
+      },
+      "SignedIn": {
+        "properties": {
+          "email": {
+            "description": "The address of the account in the server's configuration: its name here.",
+            "type": "string"
+          },
+          "role": {
+            "$ref": "#/components/schemas/Role"
+          }
+        },
+        "required": [
+          "email",
+          "role"
+        ],
+        "type": "object"
+      },
       "Unreadable": {
         "properties": {
           "files": {
@@ -435,6 +456,29 @@ error: test failed, to rerun pass `-p melodie-server --test http`
           {}
         ],
         "summary": "Able to answer: the database does."
+      }
+    },
+    "/v1/account": {
+      "get": {
+        "operationId": "account",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SignedIn"
+                }
+              }
+            },
+            "description": "The account of this request"
+          }
+        },
+        "security": [
+          {
+            "account": []
+          }
+        ],
+        "summary": "Who is signed in."
       }
     },
     "/v1/admin/jobs": {

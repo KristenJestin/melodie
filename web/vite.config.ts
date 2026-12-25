@@ -1,9 +1,11 @@
+import { readFileSync } from "node:fs"
+
 import solid from "@solidjs/vite-plugin"
 import tailwindcss from "@tailwindcss/vite"
 import { defineConfig } from "vite"
 
-// What the server will send with these pages. The tests run under it.
-const policy = "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+// What the server sends with these pages: it reads the same file. The tests run under it.
+const policy = readFileSync(new URL("policy.txt", import.meta.url), "utf8").trim()
 
 // `vite build` makes the application. The page of the components is another build, never served with it.
 export default defineConfig(({ mode }) => ({

@@ -1,8 +1,14 @@
-# Only what the server is built from. Cargo reads the manifest of every crate of the workspace.
+# Only what the server and its pages are built from. Cargo reads the manifest of every crate of the workspace.
 *
 !Cargo.toml
 !Cargo.lock
 !android/bindings
+!assets/brand/icon-small.svg
 !core
 !desktop
 !server
+!web
+web/captures
+web/dist*
+web/node_modules
+web/tests

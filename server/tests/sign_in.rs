@@ -789,6 +789,33 @@ async fn the_server_forgets_by_itself() {
     drop(server);
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn a_page_and_an_application_ask_who_is_signed_in() {
+    let mut server = Server::start().await;
+    let who = "GET /v1/account";
+    assert_eq!(server.ask(who, &[]).status, 401);
+    for (subject, email, role) in [
+        ("subject-1", FIRST, "admin"),
+        ("subject-2", SECOND, "listener"),
+    ] {
+        let session = server.sign_in(subject, email);
+        let claims = server.provider.person(subject, email);
+        let token = server.provider.sign("at+jwt", &claims);
+        server.secrets.push(token.clone());
+        let bearer = format!("Bearer {token}");
+        for header in [
+            ("cookie", session.as_str()),
+            ("authorization", bearer.as_str()),
+        ] {
+            let reply = server.ask(who, &[header]);
+            assert_eq!(reply.status, 200, "{}", reply.body);
+            let said: Value = serde_json::from_str(&reply.body).unwrap();
+            assert_eq!(said, json!({"email": email, "role": role}));
+        }
+    }
+    server.end();
+}
+
 /// Before anything deletes them.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_session_and_a_sign_in_under_way_do_not_last_for_ever() {

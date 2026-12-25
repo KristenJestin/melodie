@@ -33,6 +33,46 @@
   transition-duration: var(--duration-panel);
 }
 
+/* A panel comes from the edge it stands along. */
+@utility drawer {
+  transition: translate var(--duration-fold) var(--ease-out), opacity var(--duration-fold) var(--ease-out);
+
+  &[data-starting-style],
+  &[data-ending-style] {
+    translate: -100% 0;
+  }
+  &[data-ending-style] {
+    transition-duration: var(--duration-hover);
+  }
+}
+
+/* What takes the place of something else, a page or the whole window: a short settle, from a state already visible. */
+@utility settle {
+  transition: opacity var(--duration-settle) var(--ease-out), translate var(--duration-settle) var(--ease-out);
+
+  @starting-style {
+    opacity: 0.4;
+    translate: 0 var(--space-4);
+  }
+}
+
+/* A band that opens: what is under it goes down with it. Its one child is cut meanwhile. */
+@utility unfold {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition: grid-template-rows var(--duration-fold) var(--ease-out), opacity var(--duration-fold) var(--ease-out);
+
+  &[data-open] {
+    grid-template-rows: 1fr;
+    opacity: 1;
+  }
+  & > * {
+    min-height: 0;
+    overflow: hidden;
+  }
+}
+
 /* A toast comes from the edge it stands on, and the others make room for it. */
 @utility toast {
   translate: var(--toast-swipe-x, 0%) calc(-1 * (var(--toast-offset) + var(--toast-index) * var(--space-12)) + var(--toast-swipe-y, 0%));
@@ -74,6 +114,10 @@
   }
   .pop:is([data-starting-style], [data-ending-style]) {
     scale: none;
+    translate: none;
+  }
+  .drawer:is([data-starting-style], [data-ending-style]) {
+    opacity: 0;
     translate: none;
   }
 }

@@ -122,10 +122,14 @@
   --space-64: 4rem;
 
   --size-menu: 13rem;
+  --size-sidebar: 14.125rem;
+  --size-drawer: 17rem;
   --size-tooltip: 20rem;
   --size-toast: 22.25rem;
   --size-dialog: 24rem;
+  --size-card: 25rem;
   --size-narrow: 40rem;
+  --size-wide: 48rem;
   --size-page: 72.5rem;
 
   --radius-sm: 0.3rem;

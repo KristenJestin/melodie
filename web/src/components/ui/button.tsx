@@ -26,6 +26,8 @@ const buttonVariants = cva(
         small: "h-28 gap-4 rounded-md px-10 text-button-small",
         // The buttons of a page, under its title.
         large: "h-36 gap-6 rounded-lg text-body",
+        // The one of the sign-in.
+        tall: "h-40 gap-6 rounded-lg px-16 text-body",
         icon: "size-32 rounded-lg",
         "icon-large": "size-36 rounded-lg",
         "icon-small": "size-28 rounded-md"

@@ -136,7 +136,8 @@ and audited; any standard provider is accepted). `melodie-server` stores no pass
 | Request | Answer |
 |---|---|
 | `GET /v1/info`, `/healthz`, `/readyz` | version and login address; alive; able to answer. No login |
-| `GET /v1/sign-in`, `GET /v1/sign-in/return`, `POST /v1/sign-out` | the sign-in of the web pages, see "Login and devices" |
+| `GET /v1/sign-in`, `GET /v1/sign-in/return`, `POST /v1/sign-out` | the sign-in of the web pages, see "Login and devices". A browser refused there gets a page, a program the error |
+| `GET /v1/account` | who is signed in: `{email, role}`, `role` being `admin` or `listener` |
 | `GET /v1/devices`, `PATCH`, `DELETE /v1/devices/{id}` | the devices; rename one; revoke one |
 | `GET /v1/export` | everything that belongs to the person: likes, ratings, playlists, plays, tags, notes, in documented JSON |
 | `GET /v1/admin/problems`, `POST /v1/admin/scan/confirm` | the state of the music folder, the missing and unreadable files, the probable duplicates; accept that files are gone. See "The scan" |

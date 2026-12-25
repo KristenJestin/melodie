@@ -17,5 +17,5 @@
     "noEmit": true,
     "paths": { "~/*": ["./src/*"] }
   },
-  "include": ["src", "components-page", "tests", "vite.config.ts", "playwright.config.ts"]
+  "include": ["src", "components-page", "tests", "vite.config.ts", "playwright.config.ts", "openapi-ts.config.ts"]
 }
