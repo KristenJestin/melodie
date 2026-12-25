@@ -1,5 +1,6 @@
 //! What tells a sound from another: the hash of its packets, as they are in the file, without its tags. The
-//! program `ffmpeg` takes them out of the file, and decodes nothing.
+//! program `ffmpeg` takes them out of the file. It copies them, and decodes at most the first ones, to know what
+//! they are: by a decoder of music, never of a picture nor of a video.
 //!
 //! **Untrusted input**, as for the tags. `ffmpeg` runs under this same program, started with an argument, which
 //! sets its limits, opens the file and becomes it. It is given an open file and no other way to read: what a
@@ -47,6 +48,8 @@ const NOT_STARTED: &str = "The program ffmpeg does not start: check that it is i
 
 /// The names that `ffmpeg` gives to the formats that are read. Not its lists of files.
 const FORMATS: &str = "aac,aiff,flac,mov,mp3,ogg,wav,wv";
+/// The decoders it may open. A cover, or a sound of another codec, is then copied without being looked into.
+const CODECS: &str = "aac,aac_fixed,alac,flac,libopus,libvorbis,mp3,mp3float,opus,vorbis,wavpack";
 
 /// A WAV of 8 samples: what `ffmpeg` can always read, if it can run at all.
 const GOOD: &[u8; 60] =
@@ -97,11 +100,14 @@ fn become_ffmpeg(file: Option<&Path>) -> &'static str {
         },
     };
     let _not_started = std::process::Command::new("ffmpeg")
-        .args(["-nostdin", "-v", "quiet", "-protocol_whitelist", "fd"])
+        // `-xerror`: else an error of the disk is the end of the file, and what was read before has a hash.
+        .args(["-nostdin", "-v", "quiet", "-xerror"])
+        .args(["-protocol_whitelist", "fd", "-format_whitelist", FORMATS])
         // `fd:` is the standard input.
-        .args(["-format_whitelist", FORMATS, "-i", "fd:"])
+        .args(["-codec_whitelist", CODECS, "-i", "fd:"])
         .args(["-map", "0:a:0", "-c", "copy"])
-        .args(["-f", "streamhash", "-hash", "sha256", "pipe:1"])
+        // Not `streamhash`: it also says the hash of the ReplayGain, on the same line.
+        .args(["-f", "hash", "-hash", "sha256", "pipe:1"])
         .stdin(file)
         .exec();
     NO_FFMPEG
@@ -174,17 +180,18 @@ async fn run(program: &Path, file: Option<&Path>) -> Result<Result<String, Faile
         }
     };
     let said = String::from_utf8_lossy(&ended.stdout);
-    let last = said.lines().next_back().unwrap_or_default();
-    let reason = match (last, ended.status.code(), ended.status.signal()) {
+    let said = said.trim_end();
+    let reason = match (said, ended.status.code(), ended.status.signal()) {
         (NO_FFMPEG, ..) => return Err(Failure::new(NOT_STARTED, "it is not found, or refused")),
         (GONE, ..) => return Ok(Err(Failed::Gone)),
         (REFUSED, ..) => Reason::Refused,
-        (last, Some(0), _) => match sum(last) {
+        (_, Some(0), _) => match sum(said) {
             Some(sum) => return Ok(Ok(sum)),
             None => Reason::Damaged,
         },
-        // 255: it was asked to stop from the outside, as by the signals below. No file does that.
-        (_, Some(255), _)
+        // 255: it was asked to stop from the outside, as by the signals below. No file does that. 251: the disk
+        // failed. Some formats make a damaged file of it: there is no hash either.
+        (_, Some(251 | 255), _)
         | (_, _, Some(libc::SIGKILL | libc::SIGTERM | libc::SIGINT | libc::SIGHUP)) => {
             Reason::Refused
         }
@@ -196,11 +203,9 @@ async fn run(program: &Path, file: Option<&Path>) -> Result<Result<String, Faile
 /// The hash of nothing. Files without any sound would all have it.
 const EMPTY: &str = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
 
-/// The hash at the end of a line: `0, 3211, 4235ce…` from `ffmpeg` 9, `0,a,SHA256=4235ce…` from those before.
-fn sum(line: &str) -> Option<String> {
-    let (_, sum) = line.rsplit_once(',')?;
-    let sum = sum.trim();
-    let sum = sum.strip_prefix("SHA256=").unwrap_or(sum);
+/// The hash in `SHA256=4235ce…`. Nothing else is taken for one: `ffmpeg` changes from one version to the other.
+fn sum(said: &str) -> Option<String> {
+    let sum = said.strip_prefix("SHA256=")?;
     let whole = sum.len() == 64 && sum.bytes().all(|it| it.is_ascii_hexdigit());
     (whole && sum != EMPTY).then(|| sum.to_owned())
 }
@@ -212,13 +217,17 @@ mod tests {
     #[test]
     fn only_the_hash_of_a_sound_is_taken() {
         let hash = "4235ceade3dcc6091f2d44928c195cbd33d9b027946d246eaf74647ce4b7c915";
-        for start in ["0,        3211, ", "0,a,SHA256="] {
-            assert_eq!(sum(&format!("{start}{hash}")).as_deref(), Some(hash));
-            assert_eq!(sum(&format!("{start}{EMPTY}")), None);
-            assert_eq!(sum(&format!("{start}4235")), None);
-        }
-        for line in ["", "#stream#, size, hash"] {
-            assert_eq!(sum(line), None, "{line:?}");
+        assert_eq!(sum(&format!("SHA256={hash}")).as_deref(), Some(hash));
+        for said in [
+            String::new(),
+            hash.to_owned(),
+            "SHA256=4235".to_owned(),
+            format!("SHA256={EMPTY}"),
+            format!("SHA256={hash}, S=1, 16, {hash}"),
+            format!("SHA256={hash}\nSHA256={hash}"),
+            format!("0, 3211, {hash}, S=1, 16, {hash}"),
+        ] {
+            assert_eq!(sum(&said), None, "{said:?}");
         }
     }
 }
