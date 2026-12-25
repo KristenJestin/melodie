@@ -212,6 +212,13 @@ impl Omarchy {
     pub fn watched(&self) -> Option<PathBuf> {
         Some(self.colors.parent()?.parent()?.to_path_buf())
     }
+
+    /// Omarchy prepares a theme in `next-theme/`, removes `theme/`, then renames the one into the
+    /// other: while `next-theme/` is there, a missing `theme/` is about to come back.
+    fn switching(&self) -> bool {
+        self.watched()
+            .is_some_and(|dir| dir.join("next-theme").exists())
+    }
 }
 
 /// The theme the user chose.
@@ -310,13 +317,14 @@ impl Settings {
     }
 }
 
-/// How long the theme folder must stay quiet before it is read again: Omarchy removes the old
-/// folder before it renames the new one, and an editor saves through a rename too.
+/// How long the theme folder must stay quiet before it is read again: a switch of theme writes many
+/// files, and an editor saves through a rename.
 pub const SETTLE: Duration = Duration::from_millis(250);
 
 /// Watches Omarchy's theme from a thread of its own and sends the palette (or `None` when the
-/// file is gone or unreadable) after each change, once the folder has settled. Stops when
-/// `send` returns false. `None` when the folder cannot be watched.
+/// file is gone or unreadable) after each change, once the folder has settled. A theme gone in the
+/// middle of a switch is not reported, however long the switch takes. Stops when `send` returns
+/// false. `None` when the folder cannot be watched.
 pub fn watch(
     omarchy: Omarchy,
     settle: Duration,
@@ -343,7 +351,15 @@ pub fn watch(
                     Err(RecvTimeoutError::Disconnected) => return,
                 }
             }
-            let now = omarchy.read().ok();
+            let mut now = omarchy.read().ok();
+            if now.is_none() {
+                if omarchy.switching() {
+                    // The rename that ends the switch wakes this loop again.
+                    continue;
+                }
+                // The switch may have ended since the read.
+                now = omarchy.read().ok();
+            }
             if now != last {
                 last = now;
                 if !send(now) {
@@ -396,12 +412,14 @@ background = "#eff1f5"
     }
 
     /// What `omarchy-theme-set` does: build the next theme, remove the current one, rename.
-    fn switch_theme(o: &Omarchy, colors: &str) {
+    /// `halfway` runs while there is no current theme.
+    fn switch_theme(o: &Omarchy, colors: &str, halfway: impl FnOnce()) {
         let current = o.watched().unwrap();
         let next = current.join("next-theme");
         std::fs::create_dir_all(&next).unwrap();
         std::fs::write(next.join("colors.toml"), colors).unwrap();
         std::fs::remove_dir_all(current.join("theme")).unwrap();
+        halfway();
         std::fs::rename(&next, current.join("theme")).unwrap();
     }
 
@@ -623,7 +641,7 @@ background = "#eff1f5"
             tx.send(p).is_ok()
         })
         .expect("a watch");
-        switch_theme(&o, LATTE);
+        switch_theme(&o, LATTE, || {});
         let p = recv(&rx).expect("the new palette");
         assert_eq!(hex(p.bg), "#eff1f5");
         // the files go away
@@ -645,11 +663,30 @@ background = "#eff1f5"
             tx.send(p).is_ok()
         })
         .expect("a watch");
-        switch_theme(&o, LATTE);
+        switch_theme(&o, LATTE, || {});
         assert!(recv(&rx).is_some());
         assert!(
             rx.recv_timeout(Duration::from_millis(600)).is_err(),
             "the removal in the middle of the switch is not reported"
         );
+    }
+
+    #[test]
+    fn a_switch_slower_than_the_settling_is_not_a_fallback() {
+        let dir = tempfile::tempdir().unwrap();
+        let o = fake_omarchy(dir.path(), "omarchy", Some(TOKYO));
+        let (tx, rx) = std::sync::mpsc::channel();
+        let _w = watch(o.clone(), Duration::from_millis(100), move |p| {
+            tx.send(p).is_ok()
+        })
+        .expect("a watch");
+        switch_theme(&o, LATTE, || {
+            assert!(
+                rx.recv_timeout(Duration::from_secs(1)).is_err(),
+                "nothing is reported while the next theme waits for its place"
+            );
+        });
+        let p = recv(&rx).expect("the new palette");
+        assert_eq!(hex(p.bg), "#eff1f5");
     }
 }
