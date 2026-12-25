@@ -212,6 +212,13 @@ impl Omarchy {
     pub fn watched(&self) -> Option<PathBuf> {
         Some(self.colors.parent()?.parent()?.to_path_buf())
     }
+
+    /// Omarchy prepares a theme in `next-theme/`, removes `theme/`, then renames the one into the
+    /// other: while `next-theme/` is there, a missing `theme/` is about to come back.
+    fn switching(&self) -> bool {
+        self.watched()
+            .is_some_and(|dir| dir.join("next-theme").exists())
+    }
 }
 
 /// The theme the user chose.
@@ -310,13 +317,14 @@ impl Settings {
     }
 }
 
-/// How long the theme folder must stay quiet before it is read again: Omarchy removes the old
-/// folder before it renames the new one, and an editor saves through a rename too.
+/// How long the theme folder must stay quiet before it is read again: a switch of theme writes many
+/// files, and an editor saves through a rename.
 pub const SETTLE: Duration = Duration::from_millis(250);
 
 /// Watches Omarchy's theme from a thread of its own and sends the palette (or `None` when the
-/// file is gone or unreadable) after each change, once the folder has settled. Stops when
-/// `send` returns false. `None` when the folder cannot be watched.
+/// file is gone or unreadable) after each change, once the folder has settled. A theme gone in the
+/// middle of a switch is not reported, however long the switch takes. Stops when `send` returns
+/// false. `None` when the folder cannot be watched.
 pub fn watch(
     omarchy: Omarchy,
     settle: Duration,
@@ -343,7 +351,15 @@ pub fn watch(
                     Err(RecvTimeoutError::Disconnected) => return,
                 }
             }
-            let now = omarchy.read().ok();
+            let mut now = omarchy.read().ok();
+            if now.is_none() {
+                if omarchy.switching() {
+                    // The rename that ends the switch wakes this loop again.
+                    continue;
+                }
+                // The switch may have ended since the read.
+                now = omarchy.read().ok();
+            }
             if now != last {
                 last = now;
                 if !send(now) {
