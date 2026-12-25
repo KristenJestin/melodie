@@ -33,6 +33,7 @@ docker compose version
 mkdir -p melodie/secrets melodie/authorities
 cd melodie
 chmod 700 secrets
+chmod 755 authorities
 curl -fsSO https://raw.githubusercontent.com/KristenJestin/melodie/dev/deploy/compose.yml
 curl -fsSO https://raw.githubusercontent.com/KristenJestin/melodie/dev/deploy/Caddyfile
 ```
@@ -59,7 +60,7 @@ END
 |---|---|
 | `MELODIE_VERSION` | `beta` for the newest beta, `latest` for the newest release, or a version (`2.0.0`) |
 | `MUSIC` | the music folder. It has to exist, and everybody has to be able to read it: the server is the user 10000 |
-| `MELODIE_HOST`, `LOGIN_HOST` | the two names, without `https://`. **Passkeys belong to `LOGIN_HOST`**: changing it later loses them |
+| `MELODIE_HOST`, `LOGIN_HOST` | the two names, without `https://`. **Passkeys belong to `LOGIN_HOST`**: changing it later loses them, and locks everybody out of Mélodie, see step 8 |
 | `LOGIN_ADMIN` | the e-mail address of the first account of the login provider. Read at its first start only |
 | `ACCOUNTS` | who may get in Mélodie: their e-mail addresses, separated by commas. **The first one is the `admin`** |
 | `COMPOSE_PROFILES` | `proxy` starts the proxy. Remove the line if you have your own |
@@ -139,7 +140,8 @@ first start, so change it there and remove the line.
 
 In a browser, open `https://music.home.arpa/v1/sign-in`. The page of the login provider asks for the address and the
 password, then sends the browser back to Mélodie, signed in. There is no page at `/` yet, and the browser says that
-nothing is there; `https://music.home.arpa/v1/admin/jobs`, which only the `admin` can read, shows the jobs under way: most often none, `[]`.
+nothing is there; `https://music.home.arpa/v1/admin/jobs`, which only the `admin` can read, shows the jobs under way:
+most often none, `[]`.
 
 To let somebody else in, make their account at the login provider (`https://login.home.arpa/auth/v1/admin`), add their
 address to `ACCOUNTS`, after the first one, then `docker compose up -d --wait`. To cut somebody, take their address out and
@@ -147,14 +149,26 @@ run the same command: they are refused at the first request after this restart, 
 
 - **The provider has to say that the address is verified**: it does once the person opened the link it sent them, or when
   its administrator says so.
-- **The address only counts at the first sign-in.** It links the account to that person of the provider, who keeps it even
-  with another address. Nobody else gets it, not even with the same one.
+- **The address links the account at the first sign-in**, to that person of the provider. Nobody else gets it afterwards,
+  not even with the same address.
+- **That first address stays in `ACCOUNTS`**, even when the person changes it at the provider: it is the name of the
+  account here, and its place in the list says who is the `admin`. Replaced by the new one, the person is refused, until
+  the first one is put back.
+- **What locks everybody out, the `admin` too**: another `LOGIN_HOST`, or the loss of the volume `rauthy`. For Mélodie,
+  the people of this provider are then others, with addresses already linked. There is no way back yet: do not
+  change this name, do not delete this volume.
 - A session of a browser lasts 7 days. Then, or after a sign-out, the browser goes through the provider again. Somebody
   disabled at the provider alone keeps an open session until then.
 
-`401` on the way back means that this sign-in was too old or already used: open the address again. `403` means that the
-address is not in `ACCOUNTS`, is not verified or is linked to somebody else. `503` means that the server cannot ask
-the provider: `docker compose logs server` says why.
+On the way back, `401` means that this sign-in was too old or already used: open the address again. `503` means that the
+server cannot ask the provider, and `docker compose logs server` says why. `403` means that this person does not get in;
+the same command says the reason:
+
+| `reason` | What it means |
+|---|---|
+| `address_not_verified` | first sign-in: the provider does not say that the address is verified |
+| `unknown_account` | first sign-in: the address is not in `ACCOUNTS`. Later: the one of their first sign-in is not there any more |
+| `address_already_linked` | the address is linked to somebody else of the provider: another person, the same one made again there, or a provider that changed its name |
 
 ## With your own proxy
 
