@@ -146,7 +146,7 @@ impl Server {
         if let Some(body) = body {
             let body = body.to_string();
             said += "content-type: application/json\r\n";
-            said += &format!("content-length: {}\r\n\r\n{body}", body.len());
+            said += &format!("content-length: {}\r\n\r\n{body}", body.len() + 2);
         }
         Reply::read(&answer(send(self.address, request, &said)))
     }
@@ -1023,7 +1023,7 @@ async fn a_token_sent_twice_at_once_registers_one_device() {
     let body = json!({"name": "An invented phone", "kind": "phone"}).to_string();
     let headers = format!(
         "authorization: Bearer {token}\r\ncontent-type: application/json\r\ncontent-length: {}\r\n\r\n{body}",
-        body.len()
+        body.len() + 2
     );
     let sent: Vec<_> = (0..6)
         .map(|_| send(server.address, "POST /v1/devices", &headers))
@@ -1125,7 +1125,7 @@ async fn the_last_use_is_written_once_an_hour_at_most() {
     let mut server = Server::start().await;
     let (_, key) = server.device("subject-1", FIRST);
     let mut database = server.database.connect().await;
-    assert_eq!(server.devices(&key)[0]["last_used_at"].is_i64(), true);
+    assert!(server.devices(&key)[0]["last_used_at"].is_i64());
     for (minutes, written) in [(59, false), (61, true)] {
         sqlx::query("update devices set last_used_at = now() - make_interval(mins => $1)")
             .bind(minutes)
@@ -1297,7 +1297,7 @@ async fn devices_that_ended_are_forgotten() {
          insert into devices (id, account, name, kind)
              select gen_random_uuid(), id, 'browser that ended', 'web' from accounts;
          insert into sessions (id, device, expires_at)
-             select 'ended', id, now() - interval '1 second' from devices where name = 'browser that ended';
+             select 'ended'::bytea, id, now() - interval '1 second' from devices where name = 'browser that ended';
          insert into tokens_used values ('old', now() - interval '1 second');",
     )
     .execute(&mut database)
@@ -1314,10 +1314,11 @@ async fn devices_that_ended_are_forgotten() {
     };
     let mut job = Forget::default();
     while job.batch(&app).await.unwrap() != Batch::Done {}
-    let left: Vec<String> = sqlx::query_scalar("select name from devices order by name")
-        .fetch_all(&mut database)
-        .await
-        .unwrap();
+    let left: Vec<String> =
+        sqlx::query_scalar("select name from devices order by convert_to(name, 'UTF8')")
+            .fetch_all(&mut database)
+            .await
+            .unwrap();
     assert_eq!(
         left,
         [
