@@ -240,6 +240,7 @@ impl Running {
                 level: LevelFilter::OFF,
                 collector: None,
             },
+            login: None,
         };
         let server = Server::start(config, parts, Arc::new(Invented))
             .await

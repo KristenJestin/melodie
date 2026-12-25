@@ -56,6 +56,7 @@ impl Runner {
         let app = App {
             database: database.clone(),
             history: app.history,
+            login: app.login.clone(),
         };
         let mut known = HashMap::new();
         for kind in kinds {

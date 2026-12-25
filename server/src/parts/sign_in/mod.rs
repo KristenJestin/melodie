@@ -1,0 +1,379 @@
+//! The sign-in and the accounts. The login provider does the login; here, its tokens are checked and tell the
+//! account. An application sends an access token with each request; for the web pages the server does the
+//! exchange, and the browser only holds the cookie of a session.
+
+mod accounts;
+mod provider;
+mod sessions;
+
+use std::pin::Pin;
+use std::sync::Arc;
+use std::time::Duration;
+
+use axum::extract::{Query, State};
+use axum::http::request::Parts;
+use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
+use axum::response::{AppendHeaders, IntoResponse, Response};
+use base64::Engine;
+use base64::prelude::BASE64_URL_SAFE_NO_PAD;
+use serde::Deserialize;
+use tower_sessions::Session;
+use utoipa::IntoParams;
+use utoipa_axum::router::OpenApiRouter;
+use utoipa_axum::routes;
+use uuid::Uuid;
+
+use super::jobs::Kind;
+use super::{App, Part};
+use crate::access::{Account, SignIn};
+use crate::database::migration;
+use crate::problem::Problem;
+
+pub use accounts::Forget;
+pub use provider::Provider;
+pub use sessions::sessions;
+
+/// What the browser holds between its departure to the provider and its return: the `state`. `Lax` and not
+/// `Strict`: it comes back from another site, where a browser keeps a strict cookie to itself.
+const BEGUN: &str = "__Host-melodie-sign-in";
+
+pub fn part() -> Part {
+    Part {
+        routes: OpenApiRouter::new()
+            .routes(routes!(begin))
+            .routes(routes!(finish))
+            .routes(routes!(sign_out)),
+        migrations: vec![migration(
+            20261225100000,
+            "accounts",
+            include_str!("migrations/20261225100000_accounts.sql"),
+        )],
+        // Anybody can begin a sign-in: what nobody came back from does not pile up for a day.
+        jobs: vec![Kind::every(
+            Duration::from_secs(60 * 60),
+            &Forget::default(),
+        )],
+    }
+}
+
+/// Why somebody does not get in. The names are kept in the database.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Refusal {
+    /// The return is not the one of a sign-in this browser began, or it was played already.
+    State,
+    Nonce,
+    /// The provider sent the browser back with an error.
+    Provider,
+    /// The provider does not take the code.
+    Code,
+    Signature,
+    Issuer,
+    Audience,
+    Expired,
+    /// The token cannot be read, or is not of the right kind.
+    Token,
+    AddressNotVerified,
+    UnknownAccount,
+    AddressAlreadyLinked,
+}
+
+impl Refusal {
+    fn name(self) -> &'static str {
+        match self {
+            Refusal::State => "state",
+            Refusal::Nonce => "nonce",
+            Refusal::Provider => "provider",
+            Refusal::Code => "code",
+            Refusal::Signature => "signature",
+            Refusal::Issuer => "issuer",
+            Refusal::Audience => "audience",
+            Refusal::Expired => "expired",
+            Refusal::Token => "token",
+            Refusal::AddressNotVerified => "address_not_verified",
+            Refusal::UnknownAccount => "unknown_account",
+            Refusal::AddressAlreadyLinked => "address_already_linked",
+        }
+    }
+
+    /// For a browser: signing in again can help, or this person has no account here.
+    fn problem(self) -> Problem {
+        match self {
+            Refusal::AddressNotVerified
+            | Refusal::UnknownAccount
+            | Refusal::AddressAlreadyLinked => Problem::NOT_ALLOWED,
+            _ => Problem::UNAUTHORIZED,
+        }
+    }
+}
+
+#[derive(Debug)]
+enum Error {
+    Refused(Refusal),
+    /// The provider does not answer, or not as it should. The cause is already in the log.
+    Unreachable,
+    Database(sqlx::Error),
+}
+
+impl From<sqlx::Error> for Error {
+    fn from(error: sqlx::Error) -> Error {
+        Error::Database(error)
+    }
+}
+
+fn unavailable(error: impl std::fmt::Display) -> Problem {
+    tracing::warn!(%error, "the accounts cannot be read or changed");
+    Problem::UNAVAILABLE
+}
+
+/// Says it in the log and keeps it. `email`: whom it is about, when the provider said it.
+async fn refuse(app: &App, refusal: Refusal, email: Option<&str>) -> Result<Refusal, Problem> {
+    tracing::warn!(reason = refusal.name(), "a sign-in was refused");
+    accounts::keep_refusal(&app.database, refusal, email)
+        .await
+        .map_err(unavailable)?;
+    Ok(refusal)
+}
+
+fn digest(bytes: &[u8]) -> Vec<u8> {
+    let digest = aws_lc_rs::digest::digest(&aws_lc_rs::digest::SHA256, bytes);
+    digest.as_ref().to_vec()
+}
+
+/// 256 bits nobody can guess, in characters an address and a cookie take.
+fn random() -> String {
+    let mut bytes = [0; 32];
+    aws_lc_rs::rand::fill(&mut bytes).expect("the system gives random bytes");
+    BASE64_URL_SAFE_NO_PAD.encode(bytes)
+}
+
+/// The sign-in of the built server.
+pub struct Accounts;
+
+impl SignIn for Accounts {
+    fn account<'a>(
+        &'a self,
+        app: &'a App,
+        request: &'a Parts,
+    ) -> Pin<Box<dyn Future<Output = Result<Option<Account>, Problem>> + Send + 'a>> {
+        Box::pin(async move {
+            let Some(provider) = &app.login else {
+                return Ok(None);
+            };
+            match request.headers.get(header::AUTHORIZATION) {
+                Some(said) => from_token(app, provider, said).await,
+                None => from_session(app, provider, request).await,
+            }
+        })
+    }
+}
+
+async fn from_token(
+    app: &App,
+    provider: &Arc<Provider>,
+    said: &HeaderValue,
+) -> Result<Option<Account>, Problem> {
+    let token = said.to_str().ok().and_then(|said| said.split_once(' '));
+    let Some((_, token)) = token.filter(|(scheme, _)| scheme.eq_ignore_ascii_case("bearer")) else {
+        return Ok(None);
+    };
+    let mut email = None;
+    let entered = async {
+        let person = provider.bearer(token.trim()).await?;
+        email.clone_from(&person.email);
+        accounts::enter(&app.database, &provider.login, &person).await
+    };
+    match entered.await {
+        Ok(account) => Ok(Some(account)),
+        Err(Error::Refused(refusal)) => {
+            refuse(app, refusal, email.as_deref()).await?;
+            Ok(None)
+        }
+        Err(Error::Unreachable) => Err(Problem::UNAVAILABLE),
+        Err(Error::Database(error)) => Err(unavailable(error)),
+    }
+}
+
+/// The browser sends its cookie by itself, whoever makes it ask: a request that changes something also has
+/// to come from a page of this server.
+async fn from_session(
+    app: &App,
+    provider: &Provider,
+    request: &Parts,
+) -> Result<Option<Account>, Problem> {
+    let Some(session) = request.extensions.get::<Session>() else {
+        return Ok(None);
+    };
+    let id: Option<Uuid> = session.get(sessions::ACCOUNT).await.map_err(unavailable)?;
+    let Some(id) = id else {
+        return Ok(None);
+    };
+    let account = accounts::of_session(&app.database, &provider.login, id)
+        .await
+        .map_err(unavailable)?;
+    let ours = request
+        .headers
+        .get(header::ORIGIN)
+        .is_some_and(|origin| origin.as_bytes() == provider.login.origin.as_bytes());
+    if account.is_some() && !request.method.is_safe() && !ours {
+        tracing::warn!("a change asked from another origin was refused");
+        return Err(Problem::NOT_ALLOWED);
+    }
+    Ok(account)
+}
+
+/// Sends the browser to the login page of the provider.
+#[utoipa::path(
+    get,
+    path = "/v1/sign-in",
+    security(()),
+    responses(
+        (status = 303, description = "To the login provider"),
+        (status = 404, description = "No login provider is configured", body = Problem, content_type = "application/problem+json"),
+        (status = 503, description = "The login provider does not answer", body = Problem, content_type = "application/problem+json"),
+    )
+)]
+async fn begin(State(app): State<App>) -> Result<Response, Problem> {
+    let provider = app.login.as_ref().ok_or(Problem::NOT_FOUND)?;
+    let known = provider.known(None).await.map_err(|error| match error {
+        Error::Database(error) => unavailable(error),
+        _ => Problem::UNAVAILABLE,
+    })?;
+    let (state, nonce, verifier) = (random(), random(), random());
+    sqlx::query("insert into sign_ins_begun (state, nonce, verifier) values ($1, $2, $3)")
+        .bind(digest(state.as_bytes()))
+        .bind(&nonce)
+        .bind(&verifier)
+        .execute(&app.database)
+        .await
+        .map_err(unavailable)?;
+    let mut page = known.authorization.clone();
+    page.query_pairs_mut()
+        .append_pair("response_type", "code")
+        .append_pair("client_id", &provider.login.client)
+        .append_pair("redirect_uri", &provider.return_address())
+        .append_pair("scope", "openid email")
+        .append_pair("state", &state)
+        .append_pair("nonce", &nonce)
+        .append_pair(
+            "code_challenge",
+            &BASE64_URL_SAFE_NO_PAD.encode(digest(verifier.as_bytes())),
+        )
+        .append_pair("code_challenge_method", "S256");
+    let cookie = format!("{BEGUN}={state}; Path=/; Max-Age=600; HttpOnly; Secure; SameSite=Lax");
+    let headers = [
+        (header::LOCATION, page.to_string()),
+        (header::SET_COOKIE, cookie),
+    ];
+    Ok((StatusCode::SEE_OTHER, headers).into_response())
+}
+
+/// What the provider sends the browser back with.
+#[derive(Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+struct Return {
+    state: Option<String>,
+    code: Option<String>,
+    error: Option<String>,
+}
+
+/// The return from the login page: checks who came and gives the browser its session.
+#[utoipa::path(
+    get,
+    path = "/v1/sign-in/return",
+    security(()),
+    params(Return),
+    responses(
+        (status = 303, description = "Signed in: to the page of the server, with a session cookie"),
+        (status = 401, description = "This return is not good: sign in again", body = Problem, content_type = "application/problem+json"),
+        (status = 403, description = "This person has no account here", body = Problem, content_type = "application/problem+json"),
+        (status = 503, description = "The login provider does not answer", body = Problem, content_type = "application/problem+json"),
+    )
+)]
+async fn finish(
+    State(app): State<App>,
+    session: Session,
+    headers: HeaderMap,
+    Query(back): Query<Return>,
+) -> Result<Response, Problem> {
+    let provider = app.login.as_ref().ok_or(Problem::NOT_FOUND)?;
+    let mut email = None;
+    let entered = async {
+        let (nonce, verifier) = begun(&app, &headers, back.state.as_deref()).await?;
+        if back.error.is_some() {
+            return Err(Error::Refused(Refusal::Provider));
+        }
+        let code = back.code.as_deref();
+        let code = code.ok_or(Error::Refused(Refusal::Provider))?;
+        let person = provider.exchange(code, &verifier, &nonce).await?;
+        email.clone_from(&person.email);
+        accounts::enter(&app.database, &provider.login, &person).await
+    };
+    let account = match entered.await {
+        Ok(account) => account,
+        Err(Error::Refused(refusal)) => {
+            return Err(refuse(&app, refusal, email.as_deref()).await?.problem());
+        }
+        Err(Error::Unreachable) => return Err(Problem::UNAVAILABLE),
+        Err(Error::Database(error)) => return Err(unavailable(error)),
+    };
+    // A new id, and the old session ends: who knew it before the sign-in knows nothing of this one.
+    session.cycle_id().await.map_err(unavailable)?;
+    session
+        .insert(sessions::ACCOUNT, account.id)
+        .await
+        .map_err(unavailable)?;
+    accounts::keep_sign_in(&app.database, account.id)
+        .await
+        .map_err(unavailable)?;
+    tracing::info!("signed in");
+    let headers = [
+        (header::LOCATION, "/".to_owned()),
+        (header::SET_COOKIE, taken_back(BEGUN)),
+    ];
+    Ok((StatusCode::SEE_OTHER, headers).into_response())
+}
+
+/// The nonce and the verifier of the sign-in this browser began, which it can come back from only once.
+async fn begun(
+    app: &App,
+    headers: &HeaderMap,
+    state: Option<&str>,
+) -> Result<(String, String), Error> {
+    let held = headers
+        .get_all(header::COOKIE)
+        .iter()
+        .filter_map(|cookies| cookies.to_str().ok())
+        .flat_map(|cookies| cookies.split(';'))
+        .filter_map(|cookie| cookie.trim().split_once('='))
+        .find_map(|(name, value)| (name == BEGUN).then_some(value));
+    let refused = Error::Refused(Refusal::State);
+    let Some(state) = state.filter(|state| held == Some(state)) else {
+        return Err(refused);
+    };
+    sqlx::query_as(
+        "delete from sign_ins_begun where state = $1 and at > now() - interval '10 minutes'
+         returning nonce, verifier",
+    )
+    .bind(digest(state.as_bytes()))
+    .fetch_optional(&app.database)
+    .await?
+    .ok_or(refused)
+}
+
+/// A browser takes back a `__Host-` cookie only with the attributes it came with.
+fn taken_back(cookie: &str) -> String {
+    format!("{cookie}=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Strict")
+}
+
+/// Ends the session of this browser. The one it may have at the provider is not Mélodie's to end.
+#[utoipa::path(
+    post,
+    path = "/v1/sign-out",
+    security(("account" = [])),
+    responses((status = 204, description = "The session is over"))
+)]
+async fn sign_out(session: Session) -> Result<impl IntoResponse, Problem> {
+    session.flush().await.map_err(unavailable)?;
+    let cookie = (header::SET_COOKIE, taken_back(sessions::COOKIE));
+    Ok((StatusCode::NO_CONTENT, AppendHeaders([cookie])))
+}

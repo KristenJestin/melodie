@@ -3,6 +3,7 @@
 
 pub mod postgres;
 pub mod program;
+pub mod provider;
 
 use std::pin::Pin;
 use std::sync::Arc;
@@ -29,6 +30,7 @@ pub struct Invented;
 impl SignIn for Invented {
     fn account<'a>(
         &'a self,
+        _: &'a App,
         request: &'a Parts,
     ) -> Pin<Box<dyn Future<Output = Result<Option<Account>, Problem>> + Send + 'a>> {
         let role = match request.headers.get(DOOR).map(|role| role.as_bytes()) {
@@ -51,6 +53,7 @@ pub fn server(part: Part, sign_in: Arc<dyn SignIn>) -> Router {
         database: PgPoolOptions::new()
             .connect_lazy_with(PgConnectOptions::new_without_pgpass().socket("/nowhere")),
         history: Uuid::nil(),
+        login: None,
     };
     let mut parts = parts::all();
     parts.push(part);

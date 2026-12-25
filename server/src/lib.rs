@@ -19,6 +19,7 @@ use tokio::sync::{oneshot, watch};
 use crate::access::SignIn;
 use crate::config::Config;
 use crate::parts::jobs::{Kind, Runner};
+use crate::parts::sign_in::Provider;
 use crate::parts::{App, Part};
 
 /// How long the requests under way have to finish at a stop. With the second given to the database and
@@ -78,6 +79,7 @@ impl Server {
         let app = App {
             history: database::history(&database).await?,
             database,
+            login: config.login.map(|login| Arc::new(Provider::new(login))),
         };
         let listener = TcpListener::bind(config.listen)
             .await

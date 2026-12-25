@@ -38,7 +38,7 @@ async fn run(config: Config) -> Result<(), Error> {
     let mut stop = Box::pin(asked_to_stop());
     let server = tokio::select! {
         () = &mut stop => return Ok(()),
-        server = Server::start(config, parts::all(), Arc::new(sign_in::Nobody)) => server?,
+        server = Server::start(config, parts::all(), Arc::new(sign_in::Accounts)) => server?,
     };
     server.serve(stop).await;
     Ok(())

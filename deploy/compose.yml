@@ -15,7 +15,11 @@ services:
     environment:
       MELODIE_DATABASE_URL: postgres://melodie@database/melodie
       MELODIE_DATABASE_PASSWORD_FILE: /run/secrets/database-password
-      # The public address, https://${MELODIE_HOST}, goes here once the server reads it: with the sign-in.
+      MELODIE_PUBLIC_URL: https://${MELODIE_HOST:?set it in .env}
+      # As Rauthy names itself, with the final slash. The server asks it by this address too, through the proxy.
+      MELODIE_LOGIN_ISSUER: https://${LOGIN_HOST:?set it in .env}/auth/v1/
+      MELODIE_LOGIN_AUTHORITIES: /authorities
+      MELODIE_ACCOUNTS: ${ACCOUNTS:?set it in .env}
     secrets: [database-password]
     volumes:
       - type: bind
@@ -23,6 +27,13 @@ services:
         target: /music
         read_only: true
         # A folder that does not exist is an error, not an empty library.
+        bind:
+          create_host_path: false
+      # The authority of the proxy, if no public one signed its certificates.
+      - type: bind
+        source: ./authorities
+        target: /authorities
+        read_only: true
         bind:
           create_host_path: false
       - cache:/cache
@@ -73,6 +84,12 @@ services:
         192.168.0.0/16
       RP_ID: ${LOGIN_HOST}
       RP_ORIGIN: https://${LOGIN_HOST}:443
+      # Mélodie, as Rauthy knows it, written again at each start.
+      BOOTSTRAP_DIR: /bootstrap
+      BOOTSTRAP_RECONCILE: "true"
+    configs:
+      - source: clients
+        target: /bootstrap/clients.json
     secrets: [rauthy]
     volumes:
       - rauthy:/app/data
@@ -104,6 +121,10 @@ services:
     environment:
       MELODIE_HOST: ${MELODIE_HOST:?set it in .env}
       LOGIN_HOST: ${LOGIN_HOST}
+    # The server finds the provider here, whatever the DNS of the machine says.
+    networks:
+      default:
+        aliases: ["${LOGIN_HOST}"]
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - proxy:/data
@@ -125,6 +146,26 @@ volumes:
   probe:
   proxy:
   rauthy:
+
+configs:
+  # A public client: it has no secret, and Rauthy asks it for PKCE.
+  clients:
+    content: |
+      [{
+        "id": "melodie",
+        "name": "Melodie",
+        "redirect_uris": ["https://${MELODIE_HOST}/v1/sign-in/return"],
+        "enabled": true,
+        "flows_enabled": ["authorization_code"],
+        "access_token_alg": "EdDSA",
+        "id_token_alg": "EdDSA",
+        "auth_code_lifetime": 60,
+        "access_token_lifetime": 1800,
+        "scopes": ["openid", "email"],
+        "default_scopes": ["openid"],
+        "challenges": ["S256"],
+        "force_mfa": false
+      }]
 
 secrets:
   database-password:

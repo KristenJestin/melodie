@@ -8,23 +8,44 @@ use std::time::Instant;
 use axum::Router;
 use axum::body::{Body, to_bytes};
 use axum::extract::{MatchedPath, Request};
-use axum::http::{Method, header};
+use axum::http::{HeaderName, HeaderValue, Method, header};
 use axum::middleware::{Next, from_fn, from_fn_with_state};
 use axum::response::{IntoResponse, Response};
 use http_body_util::Limited;
 use tower_http::catch_panic::CatchPanicLayer;
 use tracing::Instrument;
-use utoipa::openapi::security::{Http, HttpAuthScheme, SecurityScheme};
+use utoipa::openapi::security::{HttpAuthScheme, HttpBuilder, SecurityScheme};
 use utoipa::openapi::{ComponentsBuilder, Info, OpenApi, OpenApiBuilder};
 use utoipa_axum::router::OpenApiRouter;
 
 use crate::access::{Gate, Rules, SignIn, gate};
 use crate::parts::status::API;
-use crate::parts::{App, Part};
+use crate::parts::{App, Part, sign_in as accounts};
 use crate::problem::{self, Problem};
 
 /// The largest request, in bytes.
 pub const LARGEST_REQUEST: usize = 1_000_000;
+
+/// What an answer says when its part says nothing else: a browser runs nothing of it, shows it in no frame,
+/// keeps it nowhere and tells no other site about it. `same-origin` and not `no-referrer`, which would make
+/// the `Origin` of a form `null`.
+const STRICT: [(HeaderName, &str); 6] = [
+    (
+        header::CONTENT_SECURITY_POLICY,
+        "default-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+    ),
+    (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+    (header::REFERRER_POLICY, "same-origin"),
+    (header::CACHE_CONTROL, "no-store"),
+    (
+        HeaderName::from_static("cross-origin-opener-policy"),
+        "same-origin",
+    ),
+    (
+        HeaderName::from_static("cross-origin-resource-policy"),
+        "same-origin",
+    ),
+];
 
 fn assemble(parts: Vec<Part>) -> (Router<App>, OpenApi) {
     let document = OpenApiBuilder::new()
@@ -33,7 +54,14 @@ fn assemble(parts: Vec<Part>) -> (Router<App>, OpenApi) {
             ComponentsBuilder::new()
                 .security_scheme(
                     "account",
-                    SecurityScheme::Http(Http::new(HttpAuthScheme::Bearer)),
+                    SecurityScheme::Http(
+                        HttpBuilder::new()
+                            .scheme(HttpAuthScheme::Bearer)
+                            .description(Some(
+                                "An access token of the login provider. The web pages send their session cookie instead.",
+                            ))
+                            .build(),
+                    ),
                 )
                 .build(),
         ))
@@ -54,7 +82,9 @@ pub fn openapi(parts: Vec<Part>) -> OpenApi {
 /// Everything the server answers.
 pub fn router(app: App, parts: Vec<Part>, sign_in: Arc<dyn SignIn>) -> Router {
     let (routes, document) = assemble(parts);
+    let sessions = accounts::sessions(app.database.clone());
     let guard = Gate {
+        app: app.clone(),
         rules: Arc::new(Rules::read(&document)),
         sign_in,
     };
@@ -63,9 +93,12 @@ pub fn router(app: App, parts: Vec<Part>, sign_in: Arc<dyn SignIn>) -> Router {
         .layer(from_fn_with_state(guard, gate))
         .fallback(async || Problem::NOT_FOUND)
         .method_not_allowed_fallback(async || Problem::NO_SUCH_METHOD)
+        // Around the gate, which reads the session.
+        .layer(sessions)
         .layer(CatchPanicLayer::custom(panicked))
         .layer(from_fn(only_problems))
         .layer(from_fn(limit))
+        .layer(from_fn(strict))
         .layer(from_fn(log))
         .with_state(app);
     // Around the router and not in it: what is in it runs once the route is chosen.
@@ -81,6 +114,15 @@ async fn head_as_get(mut request: Request, next: Next) -> Response {
         *request.method_mut() = Method::GET;
     }
     next.run(request).await
+}
+
+async fn strict(request: Request, next: Next) -> Response {
+    let mut response = next.run(request).await;
+    for (name, value) in STRICT {
+        let said = response.headers_mut().entry(name);
+        said.or_insert(HeaderValue::from_static(value));
+    }
+    response
 }
 
 fn panicked(cause: Box<dyn Any + Send>) -> Response {

@@ -66,8 +66,9 @@ done
 
 export COMPOSE_PROGRESS=quiet
 # `-v` and not `-x`: the lines as they are written, without what they generate.
+# With the strictest umask: what a container has to read, the page has to open.
 cd "$work"
-if ! bash -euvo pipefail steps.sh 2>&1 | tee "$work/output"; then
+if ! (umask 077 && bash -euvo pipefail steps.sh) 2>&1 | tee "$work/output"; then
   echo 'FAILED: a line of the page'
   if grep -q 'address already in use' "$work/output"; then
     sudo ss -Htanp 'sport = :443' | sed 's/^/FAILED: the port 443 is held: /'
@@ -78,15 +79,44 @@ fi
 echo 'ok: the page, followed line by line, up to /readyz and the page of the provider over HTTPS'
 
 cd "$work/melodie"
-ask() { curl -sS -m 10 --cacert melodie-ca.crt "$@"; }
+ask() { curl -sS -m 10 --cacert authorities/melodie-ca.crt "$@"; }
 
-report 'the provider knows its public address' https://login.home.arpa/auth/v1 \
-  "$(ask https://login.home.arpa/auth/v1/.well-known/openid-configuration | jq -r .issuer | sed 's|/$||')"
+report 'the provider names itself with the final /' https://login.home.arpa/auth/v1/ \
+  "$(ask https://login.home.arpa/auth/v1/.well-known/openid-configuration | jq -r .issuer)"
 report 'every service that stays has a health check, and is healthy' 'database proxy rauthy server' \
   "$(docker compose ps --format json | jq -rs 'map(select(.Health == "healthy").Service) | sort | join(" ")')"
 report 'the music is read' invented "$(docker compose exec -T server cat /music/track.flac)"
 report 'the music cannot be written' refused \
   "$(docker compose exec -T server touch /music/new && echo written || echo refused)"
+
+# The step 8, in the place of the browser and of who types the password.
+sed -n 's/^password_plain = "\(.*\)"$/\1/p' secrets/rauthy.toml > "$work/password"
+sign_in() {
+  "$root/deploy/test/sign-in.py" https://music.home.arpa authorities/melodie-ca.crt admin@example.com "$work/password" 2>&1
+}
+report 'a whole sign-in and a sign-out, with the real provider' 'before: 401
+sent to the provider: 303
+the login page: 200
+the password: 202
+back to Mélodie: 303 /
+signed in: 200
+the same return again: 401
+from another origin: 403
+sign-out: 204
+the browser has no session left: True
+with the old cookie: 401' "$(sign_in)"
+
+# The runners of GitHub have a browser on x86_64 alone. There, one that is missing is a failure.
+if [ "$(uname -m)" = x86_64 ]; then
+  report 'the same with a real browser' 'back at: /
+the cookie: Strict, HttpOnly True, Secure True
+cookies left: 1
+what that page asks: signed in' \
+    "$("$root/deploy/test/browser.py" "${CHROMEWEBDRIVER:-/usr/bin}/chromedriver" https://music.home.arpa \
+      admin@example.com "$work/password" 2>&1)"
+else
+  echo 'not checked on this processor: the same with a real browser'
+fi
 
 before=$(ask https://music.home.arpa/v1/info)
 docker compose exec -T server touch /cache/old
@@ -97,6 +127,7 @@ report 'with /cache emptied and the containers made again, it starts' 200 \
   "$(ask -o /dev/null -w '%{http_code}' https://music.home.arpa/readyz)"
 report 'the cache was emptied' '' "$(docker compose exec -T server ls /cache)"
 report 'it is the same server as before' "$before" "$(ask https://music.home.arpa/v1/info)"
+report 'the same person gets in again' 'signed in: 200' "$(sign_in | grep '^signed in')"
 
 docker compose logs > "$work/log"
 leaked=no
