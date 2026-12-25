@@ -59,7 +59,7 @@ test("the menu folds to its icons, and stays folded at the next visit", async ({
   expect(await icon(), "the icon did not move").toBe(place)
   await expect(sidebar(page).locator("nav a span").last()).toHaveCSS("opacity", "0")
   await page.mouse.move(0, 0)
-  await sidebar(page).getByRole("link", { name: "Accueil" }).hover()
+  await sidebar(page).getByRole("link", { name: "Accueil", exact: true }).hover()
   await expect(page.getByRole("tooltip")).toHaveText("Accueil")
   await open(page)
   expect(await width()).toBe(40)
