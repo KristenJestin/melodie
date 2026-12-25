@@ -262,7 +262,8 @@ Nobody edits a version: `Cargo.toml` stays at `0.0.0` and the version comes from
   `dist/install.sh` is the script). The only secret is the run's `GITHUB_TOKEN`; nothing the
   pipeline does writes a commit. `package.json` and its lockfile only pin semantic-release.
 - The system libraries to build are listed once, in `tools/install-build-libraries.sh`: the
-  workflows of the player and of the window and the two release workflows call it.
+  workflows of the player and of the window and the two release workflows call it. A job installs Ubuntu
+  packages with `.github/packages/install.sh` only, which leaves a mirror that is too slow.
 - `commit-messages` does not check the commits of a release (a pull request into `main`, or a push
   to `main`): they were judged as pull requests, and the squash added ` (#n)` to their subjects.
   The title of the release pull request is still checked. Nor does it check the creation of a stable
