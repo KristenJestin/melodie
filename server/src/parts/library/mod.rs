@@ -45,10 +45,7 @@ pub fn part() -> Part {
                 include_str!("migrations/20261225180000_track_identity.sql"),
             ),
         ],
-        jobs: vec![
-            Kind::every(HOUR, &Scan::default()),
-            Kind::of::<HashAudio>(),
-        ],
+        jobs: vec![Kind::every(HOUR, &Scan::default()), Kind::of::<HashAudio>()],
     }
 }
 

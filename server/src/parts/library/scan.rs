@@ -408,11 +408,7 @@ fn is_full(files: usize, bytes: usize, elapsed: Duration) -> bool {
 }
 
 /// Compares the folder with the database.
-async fn plan(
-    database: &PgPool,
-    walk: Option<Walk>,
-    program: &Path,
-) -> Result<Plan, sqlx::Error> {
+async fn plan(database: &PgPool, walk: Option<Walk>, program: &Path) -> Result<Plan, sqlx::Error> {
     let rows = sqlx::query(
         "select id, path, size, modified, lyrics_size, lyrics_modified, method,
                 coalesce(problem = 'refused', false) as again, missing_since is not null as missing,
@@ -455,7 +451,12 @@ async fn plan(
                 back.push(known.id);
             }
         } else if file.supported {
-            let id_if = |tracked: bool| known.as_ref().filter(|it| it.tracked == tracked).map(|it| it.id);
+            let id_if = |tracked: bool| {
+                known
+                    .as_ref()
+                    .filter(|it| it.tracked == tracked)
+                    .map(|it| it.id)
+            };
             arrivals.push(Arrival {
                 here: id_if(true),
                 empty: id_if(false),

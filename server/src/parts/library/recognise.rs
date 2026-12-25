@@ -92,7 +92,10 @@ pub fn recognise(arrivals: &[Arrival], candidates: &[Candidate]) -> Vec<Verdict>
         let known = &candidates[here];
         let sound = known.hash.as_deref().zip(arrival.sound());
         let same_sound = sound.map(|(one, other)| one == other);
-        match (same_sound, known.ids.agree(&arrival.ids.unwrap_or_default())) {
+        match (
+            same_sound,
+            known.ids.agree(&arrival.ids.unwrap_or_default()),
+        ) {
             (Some(true), _) | (_, Some(true)) | (None, None) => {
                 verdicts[at] = Some(Verdict::Is(here));
                 free[here] = false;
@@ -119,7 +122,9 @@ pub fn recognise(arrivals: &[Arrival], candidates: &[Candidate]) -> Vec<Verdict>
             }
         }
         for (at, candidate) in candidates.iter().enumerate() {
-            if free[at] && let Some(key) = key(candidate.ids, candidate.hash.as_deref()) {
+            if free[at]
+                && let Some(key) = key(candidate.ids, candidate.hash.as_deref())
+            {
                 alike.entry(key).or_default().1.push(at);
             }
         }
@@ -159,9 +164,7 @@ pub fn to_hash(arrivals: &[Arrival], candidates: &[Candidate]) -> Vec<usize> {
     }
     let verdicts = recognise(arrivals, candidates).into_iter().enumerate();
     verdicts
-        .filter(|(at, verdict)| {
-            !matches!(verdict, Verdict::Is(_)) && arrivals[*at].hash.is_none()
-        })
+        .filter(|(at, verdict)| !matches!(verdict, Verdict::Is(_)) && arrivals[*at].hash.is_none())
         .map(|(at, _)| at)
         .collect()
 }

@@ -258,7 +258,10 @@ pub async fn push<J: Job>(connection: &mut PgConnection, job: &J) -> Result<Uuid
 }
 
 /// The same, unless one of this name already waits or runs.
-pub async fn push_alone<J: Job>(connection: &mut PgConnection, job: &J) -> Result<bool, sqlx::Error> {
+pub async fn push_alone<J: Job>(
+    connection: &mut PgConnection,
+    job: &J,
+) -> Result<bool, sqlx::Error> {
     let job = serde_json::to_value(job).map_err(|error| sqlx::Error::Encode(Box::new(error)))?;
     Kind::of::<J>().push_alone(connection, job).await
 }

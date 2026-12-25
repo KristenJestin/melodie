@@ -57,7 +57,7 @@ impl Reason {
         }
     }
 
-    fn named(name: &str) -> Result<Reason, sqlx::Error> {
+    pub fn named(name: &str) -> Result<Reason, sqlx::Error> {
         let mut reasons = Reason::ALL.into_iter();
         reasons
             .find(|reason| reason.name() == name)
