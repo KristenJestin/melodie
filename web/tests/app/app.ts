@@ -31,10 +31,11 @@ export class Server {
     return route.fulfill({ json: this.account })
   }
 
-  /** The page asks again as soon as it is seen again: this is that moment, without waiting for its clock. */
+  /** The page asks again as soon as it is seen again: this is that moment, without waiting for its clock. The event
+   *  goes up to the window, as the browser's. */
   async becomes(state: Server["state"]) {
     this.state = state
-    await this.page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")))
+    await this.page.evaluate(() => document.dispatchEvent(new Event("visibilitychange", { bubbles: true })))
   }
 }
 

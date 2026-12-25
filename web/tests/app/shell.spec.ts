@@ -57,7 +57,7 @@ test("the menu folds to its icons, and stays folded at the next visit", async ({
   await page.getByRole("button", { name: "Replier le menu" }).click()
   await expect.poll(width).toBe(40)
   expect(await icon(), "the icon did not move").toBe(place)
-  await expect(sidebar(page).getByText("Accueil")).toHaveCSS("opacity", "0")
+  await expect(sidebar(page).locator("nav a span").last()).toHaveCSS("opacity", "0")
   await page.mouse.move(0, 0)
   await sidebar(page).getByRole("link", { name: "Accueil" }).hover()
   await expect(page.getByRole("tooltip")).toHaveText("Accueil")
@@ -102,6 +102,9 @@ test("the theme and the language are chosen in the account menu, at once and for
   await expect(page.getByRole("menuitemradio", { name: "Comme l’appareil" })).toHaveAttribute("aria-checked", "true")
   await page.getByRole("menuitemradio", { name: "Sombre" }).click()
   await expect(html).toHaveClass(/dark/)
+  // The key closes the menu of the themes, then the one it came from.
+  await page.keyboard.press("Escape")
+  await expect(page.getByRole("menu")).toHaveCount(1)
   await page.keyboard.press("Escape")
   await expect(page.getByRole("menu")).toHaveCount(0)
   await account(page).click()

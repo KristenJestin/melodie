@@ -40,7 +40,8 @@ test("the sign-in stays as it is while the server is asked again", async ({ page
 
 test("a sign-in stopped before the provider's page can be asked for again", async ({ page, server }) => {
   server.state = "signed-out"
-  await page.route("**/v1/sign-in", () => {})
+  // An answer without a page: the browser stays where it is, as when somebody stops it.
+  await page.route("**/v1/sign-in", (route) => route.fulfill({ status: 204 }))
   await page.clock.install()
   await page.goto("/")
   const button = page.getByRole("button", { name: "Se connecter" })
