@@ -41,7 +41,6 @@ pub fn part() -> Part {
             include_str!("migrations/20261224230000_job_notes.sql"),
         )],
         jobs: vec![Kind::every(DAY, &finished::DeleteFinished::default())],
-        ..Part::default()
     }
 }
 
