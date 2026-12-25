@@ -50,6 +50,11 @@ jobs:
         if: ${{ !cancelled() }}
         run: npm run values
         timeout-minutes: 5
+      # Playwright calls apt-get itself, without a limit: what it misses is installed before.
+      - name: The system packages of the browser
+        if: ${{ !cancelled() }}
+        run: npx playwright install-deps --dry-run chromium | sed -n 's/^  //p' | xargs ../.github/packages/install.sh --no-install-recommends
+        timeout-minutes: 10
       - run: npx playwright install --with-deps --only-shell chromium
         if: ${{ !cancelled() }}
         timeout-minutes: 10
