@@ -330,14 +330,18 @@ fn described(error: reqwest::Error) -> String {
 /// Here and not in `tests/`: keys more than an hour old cannot be had from outside.
 #[cfg(test)]
 mod tests {
+    use std::net::TcpListener;
+
     use serde_json::json;
 
     use super::*;
 
-    #[tokio::test]
-    async fn a_provider_that_hangs_does_not_hold_who_has_a_known_key() {
-        // Connections are accepted by the system, and nobody ever answers.
-        let silent = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    const SHORT: Duration = Duration::from_secs(1);
+
+    /// A provider that never answers: the system accepts the connections, and nobody reads them. One key of it
+    /// has been known for two hours.
+    fn hanging() -> (TcpListener, Arc<Provider>) {
+        let silent = TcpListener::bind("127.0.0.1:0").unwrap();
         let issuer = format!("https://{}/", silent.local_addr().unwrap());
         let provider = Provider::new(Login {
             origin: "https://music.example.test".to_owned(),
@@ -354,22 +358,41 @@ mod tests {
             client: Client::new(),
             since: Instant::now() - 2 * FRESH,
         }));
-        let wait = async || {
-            let begun = Instant::now();
-            assert!(provider.known(Some("invented-key")).await.is_ok());
-            begun.elapsed()
-        };
-        let short = Duration::from_secs(1);
+        (silent, Arc::new(provider))
+    }
 
-        let (asks, other) = tokio::join!(wait(), async {
+    /// How long a request with a token of the known key waits.
+    async fn wait(provider: &Arc<Provider>) -> Duration {
+        let begun = Instant::now();
+        assert!(provider.known(Some("invented-key")).await.is_ok());
+        begun.elapsed()
+    }
+
+    #[tokio::test]
+    async fn a_provider_that_hangs_does_not_hold_who_has_a_known_key() {
+        let (_silent, provider) = hanging();
+        let (asks, other) = tokio::join!(wait(&provider), async {
             tokio::time::sleep(Duration::from_millis(200)).await;
-            wait().await
+            wait(&provider).await
         });
-        assert!(asks < PATIENCE + short, "who asks waited {asks:?}");
-        assert!(other < short, "another one waited {other:?}");
+        assert!(asks < PATIENCE + SHORT, "who asks waited {asks:?}");
+        assert!(other < SHORT, "another one waited {other:?}");
         // Nor does it start again as soon as a wrong key may be asked about.
-        tokio::time::sleep(PAUSE + short).await;
-        let later = wait().await;
-        assert!(later < short, "a later one waited {later:?}");
+        tokio::time::sleep(PAUSE + SHORT).await;
+        let later = wait(&provider).await;
+        assert!(later < SHORT, "a later one waited {later:?}");
+    }
+
+    #[tokio::test]
+    async fn a_request_given_up_does_not_leave_its_wait_to_the_next_one() {
+        let (_silent, provider) = hanging();
+        let given_up = tokio::time::timeout(SHORT, wait(&provider)).await;
+        assert!(given_up.is_err(), "it did not wait");
+        let next = wait(&provider).await;
+        assert!(next < SHORT, "the next one waited {next:?}");
+        // The question went to its end without anybody, and counts.
+        tokio::time::sleep(PATIENCE + SHORT).await;
+        let later = wait(&provider).await;
+        assert!(later < SHORT, "a later one waited {later:?}");
     }
 }
