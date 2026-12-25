@@ -1,0 +1,61 @@
+# Temporary, for the issue 261: the page while the site of its files fails. Not to be merged.
+name: outage
+
+on:
+  push:
+    branches: [fix/261-port-443]
+
+permissions:
+  contents: read
+
+jobs:
+  outage:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+        timeout-minutes: 5
+        with:
+          persist-credentials: false
+      - name: A site that answers 503 twice for each file
+        timeout-minutes: 2
+        run: |
+          cat > "$RUNNER_TEMP/site.py" <<'END'
+          import collections, http.server
+          asked = collections.Counter()
+          class Site(http.server.SimpleHTTPRequestHandler):
+              def do_GET(self):
+                  asked[self.path] += 1
+                  if self.path.startswith('/down/') or asked[self.path] <= 2:
+                      self.send_error(503)
+                  else:
+                      super().do_GET()
+          http.server.ThreadingHTTPServer(('127.0.0.1', 8999), Site).serve_forever()
+          END
+          mkdir "$RUNNER_TEMP/empty"
+          python3 "$RUNNER_TEMP/site.py" > "$RUNNER_TEMP/site.log" 2>&1 &
+          sleep 2
+      - name: A file that is missing fails the check
+        timeout-minutes: 5
+        run: |
+          if deploy/test/page.sh beta http://127.0.0.1:8999/nothing > "$RUNNER_TEMP/out" 2>&1; then exit 1; fi
+          grep -E 'curl: ' "$RUNNER_TEMP/out"
+          grep -E 'curl: .* 404' "$RUNNER_TEMP/out"
+          cat "$RUNNER_TEMP/site.log"
+      - name: A site that stays down fails the check
+        if: always()
+        timeout-minutes: 5
+        run: |
+          before=$SECONDS
+          if deploy/test/page.sh beta http://127.0.0.1:8999/down > "$RUNNER_TEMP/out" 2>&1; then exit 1; fi
+          echo "after $((SECONDS - before)) s"
+          grep -E 'curl: .* 503' "$RUNNER_TEMP/out"
+      - name: A short outage does not
+        if: always()
+        timeout-minutes: 15
+        run: |
+          deploy/test/page.sh beta http://127.0.0.1:8999/deploy
+          grep deploy "$RUNNER_TEMP/site.log"
