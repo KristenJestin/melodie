@@ -2,7 +2,7 @@
 
 import type { Client, ClientMeta, Options as Options2, RequestResult, TDataShape } from './client';
 import { client } from './client.gen';
-import type { AccountData, AccountResponses, BeginData, BeginErrors, CancelData, CancelErrors, CancelResponses, ConfirmScanData, ConfirmScanErrors, ConfirmScanResponses, FinishData, FinishErrors, HealthzData, HealthzResponses, InfoData, InfoResponses, ListData, ListResponses, ProblemsData, ProblemsResponses, ReadyzData, ReadyzErrors, ReadyzResponses, RetryData, RetryErrors, RetryResponses, ScanData, ScanErrors, ScanResponses, SignOutData, SignOutResponses } from './types.gen';
+import type { AccountData, AccountResponses, BeginData, BeginErrors, CancelData, CancelErrors, CancelResponses, ConfirmScanData, ConfirmScanErrors, ConfirmScanResponses, DevicesData, DevicesResponses, FinishData, FinishErrors, HealthzData, HealthzResponses, InfoData, InfoResponses, ListData, ListResponses, ProblemsData, ProblemsResponses, ReadyzData, ReadyzErrors, ReadyzResponses, RegisterDeviceData, RegisterDeviceErrors, RegisterDeviceResponses, RenameDeviceData, RenameDeviceErrors, RenameDeviceResponses, RetryData, RetryErrors, RetryResponses, RevokeDeviceData, RevokeDeviceErrors, RevokeDeviceResponses, ScanData, ScanErrors, ScanResponses, SignOutData, SignOutResponses } from './types.gen';
 
 export type Options<TData extends TDataShape = TDataShape, ThrowOnError extends boolean = boolean, TResponse = unknown> = Options2<TData, ThrowOnError, TResponse> & {
     /**
@@ -32,7 +32,11 @@ export const readyz = <ThrowOnError extends boolean = false>(options?: Options<R
  * Who is signed in.
  */
 export const account = <ThrowOnError extends boolean = false>(options?: Options<AccountData, ThrowOnError>): RequestResult<AccountResponses, unknown, ThrowOnError> => (options?.client ?? client).get<AccountResponses, unknown, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
+    security: [{
+            key: 'account',
+            scheme: 'bearer',
+            type: 'http'
+        }],
     url: '/v1/account',
     ...options
 });
@@ -41,7 +45,11 @@ export const account = <ThrowOnError extends boolean = false>(options?: Options<
  * The jobs that run, wait or were given up.
  */
 export const list = <ThrowOnError extends boolean = false>(options?: Options<ListData, ThrowOnError>): RequestResult<ListResponses, unknown, ThrowOnError> => (options?.client ?? client).get<ListResponses, unknown, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
+    security: [{
+            key: 'account',
+            scheme: 'bearer',
+            type: 'http'
+        }],
     url: '/v1/admin/jobs',
     ...options
 });
@@ -51,7 +59,11 @@ export const list = <ThrowOnError extends boolean = false>(options?: Options<Lis
  * list.
  */
 export const cancel = <ThrowOnError extends boolean = false>(options: Options<CancelData, ThrowOnError>): RequestResult<CancelResponses, CancelErrors, ThrowOnError> => (options.client ?? client).post<CancelResponses, CancelErrors, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
+    security: [{
+            key: 'account',
+            scheme: 'bearer',
+            type: 'http'
+        }],
     url: '/v1/admin/jobs/{id}/cancel',
     ...options
 });
@@ -60,7 +72,11 @@ export const cancel = <ThrowOnError extends boolean = false>(options: Options<Ca
  * Tries a job again now, with all its tries: one given up, or one that waits.
  */
 export const retry = <ThrowOnError extends boolean = false>(options: Options<RetryData, ThrowOnError>): RequestResult<RetryResponses, RetryErrors, ThrowOnError> => (options.client ?? client).post<RetryResponses, RetryErrors, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
+    security: [{
+            key: 'account',
+            scheme: 'bearer',
+            type: 'http'
+        }],
     url: '/v1/admin/jobs/{id}/retry',
     ...options
 });
@@ -69,7 +85,11 @@ export const retry = <ThrowOnError extends boolean = false>(options: Options<Ret
  * What is wrong with the music folder.
  */
 export const problems = <ThrowOnError extends boolean = false>(options?: Options<ProblemsData, ThrowOnError>): RequestResult<ProblemsResponses, unknown, ThrowOnError> => (options?.client ?? client).get<ProblemsResponses, unknown, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
+    security: [{
+            key: 'account',
+            scheme: 'bearer',
+            type: 'http'
+        }],
     url: '/v1/admin/problems',
     ...options
 });
@@ -78,7 +98,11 @@ export const problems = <ThrowOnError extends boolean = false>(options?: Options
  * Asks for a scan of the music folder. During one, it is one more pass at its end, however many ask.
  */
 export const scan = <ThrowOnError extends boolean = false>(options?: Options<ScanData, ThrowOnError>): RequestResult<ScanResponses, ScanErrors, ThrowOnError> => (options?.client ?? client).post<ScanResponses, ScanErrors, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
+    security: [{
+            key: 'account',
+            scheme: 'bearer',
+            type: 'http'
+        }],
     url: '/v1/admin/scan',
     ...options
 });
@@ -88,8 +112,73 @@ export const scan = <ThrowOnError extends boolean = false>(options?: Options<Sca
  * deleted.
  */
 export const confirmScan = <ThrowOnError extends boolean = false>(options: Options<ConfirmScanData, ThrowOnError>): RequestResult<ConfirmScanResponses, ConfirmScanErrors, ThrowOnError> => (options.client ?? client).post<ConfirmScanResponses, ConfirmScanErrors, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
+    security: [{
+            key: 'account',
+            scheme: 'bearer',
+            type: 'http'
+        }],
     url: '/v1/admin/scan/confirm',
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+    }
+});
+
+/**
+ * The devices of this account that can get in, the last used first.
+ */
+export const devices = <ThrowOnError extends boolean = false>(options?: Options<DevicesData, ThrowOnError>): RequestResult<DevicesResponses, unknown, ThrowOnError> => (options?.client ?? client).get<DevicesResponses, unknown, ThrowOnError>({
+    security: [{
+            key: 'account',
+            scheme: 'bearer',
+            type: 'http'
+        }],
+    url: '/v1/devices',
+    ...options
+});
+
+/**
+ * Registers the device of an application that has just signed in at the login provider. Its access token serves
+ * for this alone, and once.
+ */
+export const registerDevice = <ThrowOnError extends boolean = false>(options: Options<RegisterDeviceData, ThrowOnError>): RequestResult<RegisterDeviceResponses, RegisterDeviceErrors, ThrowOnError> => (options.client ?? client).post<RegisterDeviceResponses, RegisterDeviceErrors, ThrowOnError>({
+    security: [{
+            key: 'provider',
+            scheme: 'bearer',
+            type: 'http'
+        }],
+    url: '/v1/devices',
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+    }
+});
+
+/**
+ * Revokes a device of this account: it is refused from its next request on, and a browser loses its session.
+ */
+export const revokeDevice = <ThrowOnError extends boolean = false>(options: Options<RevokeDeviceData, ThrowOnError>): RequestResult<RevokeDeviceResponses, RevokeDeviceErrors, ThrowOnError> => (options.client ?? client).delete<RevokeDeviceResponses, RevokeDeviceErrors, ThrowOnError>({
+    security: [{
+            key: 'account',
+            scheme: 'bearer',
+            type: 'http'
+        }],
+    url: '/v1/devices/{id}',
+    ...options
+});
+
+/**
+ * Renames a device of this account.
+ */
+export const renameDevice = <ThrowOnError extends boolean = false>(options: Options<RenameDeviceData, ThrowOnError>): RequestResult<RenameDeviceResponses, RenameDeviceErrors, ThrowOnError> => (options.client ?? client).patch<RenameDeviceResponses, RenameDeviceErrors, ThrowOnError>({
+    security: [{
+            key: 'account',
+            scheme: 'bearer',
+            type: 'http'
+        }],
+    url: '/v1/devices/{id}',
     ...options,
     headers: {
         'Content-Type': 'application/json',
@@ -116,7 +205,11 @@ export const finish = <ThrowOnError extends boolean = false>(options?: Options<F
  * Ends the session of this browser. The one it may have at the provider is not Mélodie's to end.
  */
 export const signOut = <ThrowOnError extends boolean = false>(options?: Options<SignOutData, ThrowOnError>): RequestResult<SignOutResponses, unknown, ThrowOnError> => (options?.client ?? client).post<SignOutResponses, unknown, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
+    security: [{
+            key: 'account',
+            scheme: 'bearer',
+            type: 'http'
+        }],
     url: '/v1/sign-out',
     ...options
 });
