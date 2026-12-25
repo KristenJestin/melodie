@@ -112,9 +112,8 @@ impl Walk {
         let Some(folder) = self.folders.pop() else {
             return false;
         };
-        match self.list(&folder) {
-            Err(error) => self.close(folder, &error, Reason::Folder),
-            Ok(()) => {}
+        if let Err(error) = self.list(&folder) {
+            self.close(folder, &error, Reason::Folder);
         }
         true
     }
